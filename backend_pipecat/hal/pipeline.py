@@ -47,6 +47,7 @@ from hal.services.audio_gain import InputGainProcessor
 from hal.services.echo_mute import EchoMuteProcessor
 from hal.services.stt import build_stt, build_user_turn_strategies, build_vad, stt_provides_turn_detection
 from hal.services.tts import build_tts
+from hal.services.volume import VolumeControl
 from hal.state import HALState
 from hal.tools.registry import HALToolbox
 from hal.tools.search import WebSearcher
@@ -106,6 +107,7 @@ class SessionDeps:
     state: HALState
     camera: Camera | None = None
     identify_person: Callable[[str], Awaitable[bool]] | None = None
+    volume: VolumeControl | None = None
 
 
 class HALSession:
@@ -223,6 +225,8 @@ class HALSession:
             semantic=deps.semantic,
             searcher=searcher,
             camera=camera,
+            volume=deps.volume,
+            state=deps.state,
             timezone=cfg.timezone,
             on_end_requested=self._on_end_requested,
             on_person_identified=self._on_person_identified if (self.is_unknown and deps.identify_person) else None,

@@ -21,6 +21,7 @@ from hal.connectivity import is_online
 from hal.memory.semantic import SemanticMemory, build_mem0_config
 from hal.memory.store import MemoryStore, slugify
 from hal.pipeline import HALSession, ServiceProfile, SessionDeps, SessionOpening
+from hal.services.volume import VolumeControl
 from hal.state import HALState
 from hal.vision.camera import Camera
 from hal.vision.faces import UNKNOWN, FaceRecognizer
@@ -40,6 +41,7 @@ class AppContext:
     def __init__(self, config: HALConfig, *, transport_factory: TransportFactory | None = None, enable_vision: bool = True):
         self.config = config
         self.state = HALState()
+        self.volume = VolumeControl(card=config.audio.mixer_card, control=config.audio.mixer_control)
         self.store = MemoryStore(config.memory.base_dir)
         self.anthropic = anthropic.AsyncAnthropic(api_key=config.llm.api_key)
         self.http: aiohttp.ClientSession | None = None
@@ -80,6 +82,8 @@ class AppContext:
 
     async def start(self) -> None:
         self.http = aiohttp.ClientSession()
+        if self.volume.available:
+            self.state.volume = await self.volume.get()
         if self.presence:
             await self.presence.start()
             self._display_task = asyncio.create_task(self._display_name_loop(), name="hal-display-name")
@@ -127,6 +131,7 @@ class AppContext:
             http=self.http,
             state=self.state,
             camera=self.camera,
+            volume=self.volume,
             identify_person=self._identify_person if self.recognizer else None,
         )
 

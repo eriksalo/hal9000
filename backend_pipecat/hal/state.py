@@ -27,6 +27,7 @@ class HALState:
     conversation_count: int = 0
     wake_armed: bool = False
     last_wake_at: float | None = None
+    volume: int | None = None  # speaker output volume 0-100, None if not controllable
     # HAL's current attitude, inferred from what it just said. Drives the ESP32
     # eye's color/motion; expires so the eye relaxes back to its base state.
     emotion: str | None = None
@@ -69,6 +70,7 @@ class HALState:
             "conversation_count": self.conversation_count,
             "wake_armed": self.wake_armed,
             "last_wake_at": self.last_wake_at,
+            "volume": self.volume,
             "emotion": self.emotion if (self.emotion and time.time() < self.emotion_until) else None,
             "updated_at": self.updated_at,
         }

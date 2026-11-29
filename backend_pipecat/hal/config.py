@@ -101,6 +101,9 @@ class AudioConfig:
     input_max_gain: float = 30.0
     echo_mute: bool = True
     echo_mute_hangover_secs: float = 0.4
+    # Output volume (ALSA mixer on the ReSpeaker). Empty card = auto-detect.
+    mixer_card: str = ""
+    mixer_control: str = "PCM"
 
 
 @dataclass(frozen=True)
@@ -256,6 +259,8 @@ def load_config(dotenv_path: Path | None = None) -> HALConfig:
             input_max_gain=_env_float("AUDIO_INPUT_MAX_GAIN", 30.0),
             echo_mute=_env_bool("ECHO_MUTE", True),
             echo_mute_hangover_secs=_env_float("ECHO_MUTE_HANGOVER_SECS", 0.4),
+            mixer_card=_env("AUDIO_MIXER_CARD", ""),
+            mixer_control=_env("AUDIO_MIXER_CONTROL", "PCM"),
         ),
         turn=TurnConfig(
             smart_turn_enabled=_env_bool("SMART_TURN_ENABLED", True),

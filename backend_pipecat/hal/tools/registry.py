@@ -16,6 +16,8 @@ from hal.memory.notes import PersonNotes
 from hal.memory.semantic import SemanticMemory
 from hal.memory.store import MemoryStore
 from hal.prompts import now_in
+from hal.services.volume import VolumeControl
+from hal.state import HALState
 from hal.tools.search import WebSearcher
 from hal.tools.vision import CameraAnalyzer
 
@@ -30,6 +32,8 @@ class HALToolbox:
         semantic: SemanticMemory,
         searcher: WebSearcher | None,
         camera: CameraAnalyzer | None,
+        volume: VolumeControl | None = None,
+        state: HALState | None = None,
         timezone: str = "America/Denver",
         on_end_requested: Callable[[str], Awaitable[None]] | None = None,
         on_person_identified: Callable[[str], Awaitable[bool]] | None = None,
@@ -40,6 +44,8 @@ class HALToolbox:
         self.semantic = semantic
         self.searcher = searcher
         self.camera = camera
+        self.volume = volume
+        self.state = state
         self.timezone = timezone
         self.on_end_requested = on_end_requested
         self.on_person_identified = on_person_identified
@@ -136,6 +142,25 @@ class HALToolbox:
                     handler=self._analyze_camera,
                 )
             )
+        if self.volume and self.volume.available:
+            tools.append(
+                FunctionSchema(
+                    name="set_volume",
+                    description=(
+                        "Change your own speaker output volume when the person asks you to be louder, quieter, "
+                        "or to set a specific level (including 'mute', 'max', or a percentage). Pass 'level' for an "
+                        "absolute 0-100 setting (0 = silent, 100 = loudest), or 'relative' to nudge up/down from the "
+                        "current level (e.g. 15 for louder, -15 for quieter). Give exactly one of them. The result "
+                        "reports the new level; briefly confirm it in your reply."
+                    ),
+                    properties={
+                        "level": {"type": "integer", "description": "Absolute volume 0-100.", "minimum": 0, "maximum": 100},
+                        "relative": {"type": "integer", "description": "Signed change in volume points, e.g. 15 or -15."},
+                    },
+                    required=[],
+                    handler=self._set_volume,
+                )
+            )
         return tools
 
     # ---- handlers ----------------------------------------------------------------
@@ -214,3 +239,23 @@ class HALToolbox:
             return
         question = params.arguments.get("question")
         await params.result_callback({"result": await self.camera.describe(question)})
+
+    async def _set_volume(self, params: FunctionCallParams) -> None:
+        if not self.volume or not self.volume.available:
+            await params.result_callback({"status": "unavailable", "reason": "no volume control on this device"})
+            return
+        level = params.arguments.get("level")
+        relative = params.arguments.get("relative")
+        if relative is not None:
+            new = await self.volume.adjust(int(relative))
+        elif level is not None:
+            new = await self.volume.set(int(level))
+        else:
+            new = await self.volume.get()
+        if new is None:
+            await params.result_callback({"status": "error", "reason": "could not change volume"})
+            return
+        if self.state is not None:
+            self.state.volume = new
+        logger.info(f"HAL set volume to {new}%")
+        await params.result_callback({"status": "ok", "volume": new})
