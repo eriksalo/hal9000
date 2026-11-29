@@ -7,11 +7,16 @@ import socket
 
 from loguru import logger
 
-PROBE_HOSTS = (("api.anthropic.com", 443), ("api.deepgram.com", 443), ("1.1.1.1", 443))
+# Probe the actual cloud services HAL depends on, by hostname. Connecting by
+# hostname forces a DNS lookup, so a dead resolver reads as offline (and HAL
+# falls back to the local Piper voice) even when the raw internet is reachable.
+# Never probe a bare IP here: a raw-IP probe stays up through a DNS outage and
+# would wrongly report "online" while every cloud API is unresolvable.
+PROBE_HOSTS = (("api.anthropic.com", 443), ("api.deepgram.com", 443), ("api.cartesia.ai", 443))
 
 
 async def is_online(timeout: float = 2.0) -> bool:
-    """True if any probe host accepts a TCP connection within ``timeout`` seconds."""
+    """True if any cloud service resolves and accepts a TCP connection within ``timeout`` seconds."""
 
     def probe(host: str, port: int) -> bool:
         try:
