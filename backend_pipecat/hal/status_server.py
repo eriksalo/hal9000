@@ -8,6 +8,7 @@ Endpoints (compatible with the firmware in ``esp32_display/``):
     GET  /api/vision/frame              -> JPEG (full size)
     GET  /api/hal/status                -> runtime state + presence debug info
     POST /api/hal/speak  {"text": ...}  -> HAL says the text (if a session is active)
+    POST /api/hal/volume {"level": 0-100}-> set speaker output volume
     POST /api/hal/register {"name": ...}-> register the last unknown face under a name
     POST /api/hal/start  {"name": ...}  -> start a conversation manually
     POST /api/hal/end                   -> end the active conversation
@@ -140,6 +141,11 @@ DASHBOARD_HTML = r"""<!doctype html>
       <input id="regName" placeholder="name the last unknown face">
       <button onclick="register()">Register face</button>
     </div>
+    <div class="ctl">
+      <span class="tag" style="align-self:center">Volume</span>
+      <input id="vol" type="range" min="0" max="100" value="100" oninput="volLabel()" onchange="setVol()">
+      <span id="volval" class="tag" style="align-self:center;min-width:42px;text-align:right">&mdash;</span>
+    </div>
     <div class="sub" id="msg" style="margin-top:8px"></div>
   </div>
 
@@ -176,6 +182,8 @@ async function poll(){
     $('net').textContent = d.online ? 'online' : 'offline'; $('net').className = 'pill '+(d.online?'online':'offline');
     const e = d.esp32||{}; $('esp').textContent = 'eye '+(e.connected?'connected':'offline'); $('esp').className='pill '+(e.connected?'online':'offline');
     $('wake').textContent = d.wake_armed ? 'wake armed' : (d.in_conversation ? 'wake paused' : 'wake off'); $('wake').className='pill '+(d.wake_armed?'online':'offline');
+    if(d.volume==null){ $('vol').disabled=true; $('volval').textContent='n/a'; }
+    else { $('vol').disabled=false; if(!volDragging){ $('vol').value=d.volume; volLabel(); } }
   } catch(err){ $('sub').textContent = 'backend unreachable'; }
 }
 function refreshCam(){ $('cam').src = '/api/vision/frame?t=' + Date.now(); }
@@ -188,6 +196,12 @@ function startConv(){ post('/api/hal/start', {name: $('startName').value || unde
 function endConv(){ post('/api/hal/end'); }
 function speak(){ const t=$('sayText').value.trim(); if(t){ post('/api/hal/speak',{text:t}); $('sayText').value=''; } }
 function register(){ const n=$('regName').value.trim(); if(n){ post('/api/hal/register',{name:n}); $('regName').value=''; } }
+
+let volDragging=false;
+$('vol').addEventListener('pointerdown',()=>{ volDragging=true; });
+window.addEventListener('pointerup',()=>{ volDragging=false; });
+function volLabel(){ $('volval').textContent = $('vol').value + '%'; }
+function setVol(){ volDragging=false; post('/api/hal/volume',{level:parseInt($('vol').value,10)}); }
 
 function badge(cls, text, color){
   const b=document.createElement('span'); b.className='badge '+(cls||''); b.textContent=text;
@@ -251,6 +265,7 @@ def create_status_app(ctx: "AppContext") -> web.Application:
             web.post("/api/hal/delete", _delete_person),
             web.post("/api/hal/rename", _rename_person),
             web.post("/api/hal/speak", _speak),
+            web.post("/api/hal/volume", _volume),
             web.post("/api/hal/register", _register),
             web.post("/api/hal/start", _start),
             web.post("/api/hal/end", _end),
@@ -345,6 +360,24 @@ async def _speak(request: web.Request) -> web.Response:
     if not await ctx.say(text):
         return web.json_response({"error": "no active conversation"}, status=409)
     return web.json_response({"status": "queued"})
+
+
+async def _volume(request: web.Request) -> web.Response:
+    ctx: AppContext = request.app["ctx"]
+    if not ctx.volume or not ctx.volume.available:
+        return web.json_response({"error": "volume control unavailable"}, status=409)
+    body = await request.json() if request.can_read_body else {}
+    level = body.get("level")
+    if level is None:
+        return web.json_response({"error": "level required"}, status=400)
+    try:
+        new = await ctx.volume.set(int(level))
+    except (TypeError, ValueError):
+        return web.json_response({"error": "level must be a number 0-100"}, status=400)
+    if new is None:
+        return web.json_response({"error": "could not set volume"}, status=500)
+    ctx.state.volume = new
+    return web.json_response({"volume": new})
 
 
 async def _register(request: web.Request) -> web.Response:
