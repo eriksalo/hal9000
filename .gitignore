@@ -61,3 +61,8 @@ memory/
 *.bak
 *.bak[0-9]
 .env.bak.*
+# .env backups with a hyphen suffix, e.g. .env.bak-piper (hold API keys)
+.env.bak*
+
+# Face recognition database — biometric encodings, device-local, never commit
+face_database.json
