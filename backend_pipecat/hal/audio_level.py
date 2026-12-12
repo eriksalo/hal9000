@@ -36,9 +36,10 @@ class AudioLevels:
     """Most recent mic / voice loudness, each valid for ``hold_secs`` after its frame."""
 
     hold_secs: float = 0.25
-    # The mic sits far from the speaker and captures quietly; HAL's TTS is near full scale.
-    mic_floor_db: float = -55.0
-    mic_ceil_db: float = -20.0
+    # Measured on the Pi: a quiet room sits near -47 dBFS at the mic, so the floor is
+    # just above that (the eye must not stir at room noise); HAL's TTS is near full scale.
+    mic_floor_db: float = -44.0
+    mic_ceil_db: float = -14.0
     voice_floor_db: float = -45.0
     voice_ceil_db: float = -12.0
     _mic: float = 0.0
