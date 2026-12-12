@@ -7,12 +7,15 @@
  * - State-based color shifts (idle, listening, speaking)
  * - Live WebSocket stream from the Pi: instant state changes, and an eye that
  *   pulses with HAL's actual voice and stirs when it hears you (HTTP poll fallback)
+ * - Over-the-air firmware updates (ArduinoOTA, password in secrets.h)
+ * - No WiFi? Opens a "hal9000" hotspot and shows a QR code for phone setup
  * - Face display mode with red-filtered JPEG streaming from Pi
  */
 
 #include <Arduino.h>
 #include <WiFi.h>
 #include <ESPmDNS.h>
+#include <ArduinoOTA.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include <esp_display_panel.hpp>
@@ -21,6 +24,7 @@
 #include <WebSocketsClient.h>
 #include "lvgl_v8_port.h"
 #include "secrets.h"
+#include "wifi_setup.h"
 
 using namespace esp_panel::drivers;
 using namespace esp_panel::board;
@@ -102,6 +106,17 @@ static void set_status_text(const char *txt)
                         STATUS_CANVAS_W, &ldsc, txt);
 }
 
+// Show status text, redrawing only when it changes. Takes the LVGL lock itself.
+static String status_shown = "";
+static void show_status(const char *txt)
+{
+    if (status_shown == txt) return;
+    status_shown = txt;
+    lvgl_port_lock(-1);
+    set_status_text(txt);
+    lvgl_port_unlock();
+}
+
 // Animation state (set by the network poll, read by the LVGL render timer)
 static EyeState eye_state = EYE_IDLE;
 static EyeState eye_state_prev = EYE_IDLE;
@@ -167,6 +182,16 @@ static volatile float lvl_mic_tgt = 0.0f;       // mic loudness 0..1
 // Render-side, eased copies (fast attack, slower release) + "how much is HAL speaking".
 static float lvl_voice = 0.0f, lvl_mic = 0.0f, speak_w = 0.0f;
 
+// ---- Over-the-air update -----------------------------------------------------
+#define OTA_HOSTNAME "hal-display"
+static bool ota_started = false;
+static volatile bool ota_in_progress = false;   // network task does nothing but the upload
+// The eye render eats most of a core; it is paused while flashing and during WiFi setup.
+static volatile bool render_paused = false;
+// Off WiFi this long while running -> restart, which retries the known networks
+// and falls back to the phone setup screen.
+#define WIFI_LOST_RESTART_MS 180000UL
+
 // Face display objects
 static lv_obj_t *face_canvas = NULL;
 static lv_color_t *face_buffer = NULL;
@@ -198,6 +223,7 @@ void apply_display_state(JsonDocument &doc);
 void fetch_face_frame(void);
 void show_eye_mode(void);
 void show_face_mode(void);
+static void net_task(void *arg);
 static void on_ws_event(WStype_t type, uint8_t *payload, size_t length);
 bool tft_output(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t* bitmap);
 
@@ -268,84 +294,135 @@ void setup()
     create_face_display();
     lvgl_port_unlock();
 
-    // Connect to WiFi
+    // Connect to WiFi: a known network (saved by the setup page, or secrets.h),
+    // otherwise the phone setup flow - "hal9000" hotspot + QR code on screen.
     Serial.println("Connecting to WiFi...");
-    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-
-    int wifi_attempts = 0;
-    while (WiFi.status() != WL_CONNECTED && wifi_attempts < 30) {
-        delay(500);
-        Serial.print(".");
-        wifi_attempts++;
+    // Build with -DHAL_FORCE_WIFI_SETUP to exercise the setup screen on a working network.
+#ifdef HAL_FORCE_WIFI_SETUP
+    const bool force_setup = true;
+#else
+    const bool force_setup = false;
+#endif
+    if (force_setup || !wifi_connect_known()) {
+        Serial.println("No known WiFi in reach; starting phone setup");
+        render_paused = true;            // leave the CPU to the setup page
+        wifi_setup_run();                // blocks until we are online
+        render_paused = false;
     }
+    WiFi.setAutoReconnect(true);
+    Serial.print("WiFi connected! IP: ");
+    Serial.println(WiFi.localIP());
 
-    if (WiFi.status() == WL_CONNECTED) {
-        Serial.println("\nWiFi connected!");
-        Serial.print("IP: ");
-        Serial.println(WiFi.localIP());
-
-        // If the backend host is an mDNS name (e.g. "hal9000.local"), resolve it
-        // to the Pi's current IP so the display keeps working across DHCP changes.
-        // Requires avahi-daemon running on the Pi. Falls back to the name as-is.
-        if (api_host.endsWith(".local")) {
-            String mdnsName = api_host.substring(0, api_host.length() - 6); // strip ".local"
-            MDNS.begin("hal-display");
-            IPAddress halIP;
-            for (int attempt = 0; attempt < 10; attempt++) {
-                halIP = MDNS.queryHost(mdnsName, 2000);
-                if (halIP != IPAddress(0, 0, 0, 0)) break;
-                Serial.printf("Resolving %s.local (attempt %d)...\n", mdnsName.c_str(), attempt + 1);
-                delay(500);
-            }
-            if (halIP != IPAddress(0, 0, 0, 0)) {
-                api_host = halIP.toString();
-                Serial.printf("Resolved HAL to %s\n", api_host.c_str());
-            } else {
-                Serial.println("mDNS resolution failed; using configured host as-is");
-            }
+    // If the backend host is an mDNS name (e.g. "hal9000.local"), resolve it
+    // to the Pi's current IP so the display keeps working across DHCP changes.
+    // Requires avahi-daemon running on the Pi. Falls back to the name as-is.
+    if (api_host.endsWith(".local")) {
+        String mdnsName = api_host.substring(0, api_host.length() - 6); // strip ".local"
+        MDNS.begin(OTA_HOSTNAME);
+        IPAddress halIP;
+        for (int attempt = 0; attempt < 10; attempt++) {
+            halIP = MDNS.queryHost(mdnsName, 2000);
+            if (halIP != IPAddress(0, 0, 0, 0)) break;
+            Serial.printf("Resolving %s.local (attempt %d)...\n", mdnsName.c_str(), attempt + 1);
+            delay(500);
         }
-        Serial.printf("Backend URL: http://%s:%d/api/hal/display\n", api_host.c_str(), api_port);
-
-        // Live stream; reconnects on its own, and loop() polls over HTTP meanwhile.
-        ws.begin(api_host.c_str(), api_port, "/api/hal/ws");
-        ws.onEvent(on_ws_event);
-        ws.setReconnectInterval(2000);
-        ws.enableHeartbeat(15000, 3000, 2);
-        ws_started = true;
-
-        lvgl_port_lock(-1);
-        set_status_text("HAL 9000 Online");
-        lvgl_port_unlock();
-    } else {
-        Serial.println("\nWiFi failed!");
-        lvgl_port_lock(-1);
-        set_status_text("Offline Mode");
-        lvgl_port_unlock();
+        if (halIP != IPAddress(0, 0, 0, 0)) {
+            api_host = halIP.toString();
+            Serial.printf("Resolved HAL to %s\n", api_host.c_str());
+        } else {
+            Serial.println("mDNS resolution failed; using configured host as-is");
+        }
     }
+    Serial.printf("Backend URL: http://%s:%d/api/hal/display\n", api_host.c_str(), api_port);
+
+    // Over-the-air updates: `pio run -e esp32s3_ota -t upload` (see platformio.ini).
+    // During an upload the eye freezes and the network work stops, leaving the
+    // CPU and PSRAM bus to the flash writer.
+    ArduinoOTA.setHostname(OTA_HOSTNAME);
+#ifdef OTA_PASSWORD
+    ArduinoOTA.setPassword(OTA_PASSWORD);
+#endif
+    ArduinoOTA.onStart([]() {
+        ota_in_progress = true;
+        render_paused = true;
+        ws.disconnect();
+        Serial.println("OTA update starting");
+        show_status("Updating...");
+    });
+    ArduinoOTA.onEnd([]() { Serial.println("OTA update complete; rebooting"); });
+    ArduinoOTA.onError([](ota_error_t err) {
+        Serial.printf("OTA error %u\n", (unsigned)err);
+        ota_in_progress = false;         // resume normal operation
+        render_paused = false;
+        status_shown = "";               // next state message repaints over "Updating..."
+    });
+    ArduinoOTA.begin();
+    ota_started = true;
+    Serial.printf("OTA ready as %s.local\n", OTA_HOSTNAME);
+
+    // Live stream; reconnects on its own, and the network task polls over HTTP meanwhile.
+    ws.begin(api_host.c_str(), api_port, "/api/hal/ws");
+    ws.onEvent(on_ws_event);
+    ws.setReconnectInterval(2000);
+    ws.enableHeartbeat(15000, 3000, 2);
+    ws_started = true;
+
+    show_status("HAL 9000 Online");
+
+    // All network work runs on core 0. The eye render (LVGL task, core 1, higher
+    // priority than loop()) leaves loop() only a few percent of its core, which
+    // made the stream laggy and the OTA password check (PBKDF2) take ~90 s - far
+    // past the uploader's 10 s limit. That check can hold core 0 for seconds, so
+    // its idle-task watchdog is off.
+    disableCore0WDT();
+    xTaskCreatePinnedToCore(net_task, "hal-net", 12288, NULL, 1, NULL, 0);
 
     Serial.println("Setup complete!");
 }
 
 void loop()
 {
-    unsigned long now = millis();
+    delay(1000);                         // everything happens in net_task and the LVGL task
+}
 
-    // Live stream: state changes and audio levels arrive here as they happen.
-    if (ws_started) ws.loop();
+static void net_task(void *arg)
+{
+    unsigned long wifi_lost_at = 0;
+    for (;;) {
+        unsigned long now = millis();
 
-    // Fallback: poll the display state every second while the stream is down.
-    if (!ws_connected && now - last_display_check >= 1000) {
-        last_display_check = now;
-        check_display_state();
+        if (ota_started) ArduinoOTA.handle();
+        if (ota_in_progress) { delay(1); continue; }   // nothing else while flashing
+
+        // Off WiFi for minutes (router gone, password changed): restart into the
+        // boot flow, which retries and then offers phone setup.
+        if (WiFi.status() == WL_CONNECTED) {
+            wifi_lost_at = 0;
+        } else if (wifi_lost_at == 0) {
+            wifi_lost_at = now ? now : 1;
+        } else if (now - wifi_lost_at > WIFI_LOST_RESTART_MS) {
+            Serial.println("WiFi lost for too long; restarting");
+            delay(100);
+            ESP.restart();
+        }
+
+        // Live stream: state changes and audio levels arrive here as they happen.
+        if (ws_started) ws.loop();
+
+        // Fallback: poll the display state every second while the stream is down.
+        if (!ws_connected && now - last_display_check >= 1000) {
+            last_display_check = now;
+            check_display_state();
+        }
+
+        // Fetch face frame more frequently when in face mode
+        if (current_mode == MODE_FACE && now - last_frame_fetch >= 200) {
+            last_frame_fetch = now;
+            fetch_face_frame();
+        }
+
+        delay(5);
     }
-
-    // Fetch face frame more frequently when in face mode
-    if (current_mode == MODE_FACE && now - last_frame_fetch >= 200) {
-        last_frame_fetch = now;
-        fetch_face_frame();
-    }
-
-    delay(5);
 }
 
 void create_hal_eye(void)
@@ -503,7 +580,7 @@ static void update_eye_expression(float ms)
 
 void update_hal_eye(lv_timer_t *timer)
 {
-    if (current_mode == MODE_FACE || eye_buffer == NULL) return;
+    if (current_mode == MODE_FACE || eye_buffer == NULL || render_paused) return;
 
     float ms = (float)millis();
 
@@ -799,19 +876,13 @@ void apply_display_state(JsonDocument &doc)
     // they were last seen) takes priority; the eye's color still conveys HAL's
     // state. Redrawn only when it changes - the stream calls this far more often
     // than the old 1 Hz poll did.
-    static String status_shown = "";
     const char *want;
     if (current_person.length() > 0)       want = current_person.c_str();
     else if (eye_state == EYE_LISTENING)   want = "Listening...";
     else if (eye_state == EYE_THINKING)    want = "Thinking...";
     else if (eye_state == EYE_SPEAKING)    want = "Speaking...";
     else                                   want = "HAL 9000 Online";
-    if (status_shown != want) {
-        status_shown = want;
-        lvgl_port_lock(-1);
-        set_status_text(want);
-        lvgl_port_unlock();
-    }
+    show_status(want);
 }
 
 // WebSocket events from the backend stream.
