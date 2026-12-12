@@ -45,6 +45,7 @@ from hal.prompts import (
 from hal.services.llm import build_claude, build_offline_llm
 from hal.services.audio_gain import InputGainProcessor
 from hal.services.echo_mute import EchoMuteProcessor
+from hal.services.level_tap import MicLevelTap, VoiceLevelTap
 from hal.services.stt import build_stt, build_user_turn_strategies, build_vad, stt_provides_turn_detection
 from hal.services.tts import build_tts
 from hal.services.volume import VolumeControl
@@ -265,6 +266,8 @@ class HALSession:
                     max_gain=a.input_max_gain,
                 )
             )
+        # Loudness taps for the eye: the mic as STT hears it, HAL's voice as it plays.
+        input_stage.append(MicLevelTap(deps.state.levels.note_mic))
         pipeline = Pipeline(
             [
                 *input_stage,
@@ -273,6 +276,7 @@ class HALSession:
                 llm,
                 tts,
                 self.transport.output(),
+                VoiceLevelTap(deps.state.levels.note_voice),
                 aggregators.assistant(),
             ]
         )

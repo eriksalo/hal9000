@@ -64,8 +64,8 @@ def test_config_validation_reports_missing_keys(monkeypatch, tmp_path):
 
 def test_display_payload_matches_esp32_contract():
     state = HALState()
-    assert state.display_payload() == {"mode": "eye", "state": "idle", "person": None}
-    state.people_present = ["Erik"]
+    assert state.display_payload() == {"mode": "eye", "state": "idle", "person": None, "emotion": None}
+    state.display_name = "Erik"
     state.set_mode("speaking")
-    payload = state.display_payload()
-    assert payload["mode"] == "face" and payload["person"] == "Erik" and "speaking" in payload["state"]
+    state.set_emotion("amused")
+    assert state.display_payload() == {"mode": "eye", "state": "speaking", "person": "Erik", "emotion": "amused"}

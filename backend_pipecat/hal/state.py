@@ -10,6 +10,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Literal
 
+from hal.audio_level import AudioLevels
+
 HALMode = Literal["idle", "listening", "thinking", "speaking", "offline"]
 
 
@@ -32,6 +34,8 @@ class HALState:
     # eye's color/motion; expires so the eye relaxes back to its base state.
     emotion: str | None = None
     emotion_until: float = 0.0
+    # Live mic / voice loudness for the voice-reactive eye (fed by the pipeline taps).
+    levels: AudioLevels = field(default_factory=AudioLevels)
 
     def set_mode(self, mode: HALMode) -> None:
         self.mode = mode

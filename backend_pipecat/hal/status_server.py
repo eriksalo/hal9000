@@ -4,6 +4,8 @@ Endpoints (compatible with the firmware in ``esp32_display/``):
     GET  /                              -> HAL control dashboard (HTML)
     GET  /health
     GET  /api/hal/display               -> {"mode": "eye"|"face", "state": ..., "person": ...}
+    GET  /api/hal/ws                    -> WebSocket: display payload pushed on change + live
+                                           voice/mic levels at 25 Hz (see hal/display_stream.py)
     GET  /api/hal/face_frame?red=true&size=480  -> JPEG
     GET  /api/vision/frame              -> JPEG (full size)
     GET  /api/hal/status                -> runtime state + presence debug info
@@ -16,11 +18,16 @@ Endpoints (compatible with the firmware in ``esp32_display/``):
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import json
+import time
 from typing import TYPE_CHECKING
 
 from aiohttp import web
 from loguru import logger
 
+from hal.display_stream import TICK_SECS, DisplayStream
 from hal.vision.camera import red_filter
 
 if TYPE_CHECKING:
@@ -258,6 +265,7 @@ def create_status_app(ctx: "AppContext") -> web.Application:
             web.get("/", _dashboard),
             web.get("/health", _health),
             web.get("/api/hal/display", _display),
+            web.get("/api/hal/ws", _display_ws),
             web.get("/api/hal/face_frame", _face_frame),
             web.get("/api/vision/frame", _vision_frame),
             web.get("/api/hal/status", _status),
@@ -294,6 +302,37 @@ async def _display(request: web.Request) -> web.Response:
     ctx: AppContext = request.app["ctx"]
     ctx.note_esp32(request.remote)
     return web.json_response(ctx.state.display_payload())
+
+
+async def _display_ws(request: web.Request) -> web.WebSocketResponse:
+    """Push display state + live audio levels to the eye until it disconnects."""
+    ctx: AppContext = request.app["ctx"]
+    ws = web.WebSocketResponse(heartbeat=10.0)
+    await ws.prepare(request)
+    logger.info(f"Eye display stream connected from {request.remote}")
+    sender = asyncio.create_task(_display_ws_sender(ctx, ws, request.remote), name="hal-display-ws")
+    try:
+        async for _ in ws:  # the eye sends nothing; reading keeps ping/pong and close handling alive
+            pass
+    finally:
+        sender.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await sender
+        logger.info(f"Eye display stream from {request.remote} closed")
+    return ws
+
+
+async def _display_ws_sender(ctx: "AppContext", ws: web.WebSocketResponse, remote: str | None) -> None:
+    stream = DisplayStream(ctx.state)
+    try:
+        while not ws.closed:
+            for message in stream.messages(time.monotonic()):
+                if "state" in message:
+                    ctx.note_esp32(remote)  # keepalive doubles as the "eye connected" signal
+                await ws.send_str(json.dumps(message, separators=(",", ":")))
+            await asyncio.sleep(TICK_SECS)
+    except (ConnectionError, RuntimeError) as exc:  # peer vanished mid-send
+        logger.debug(f"Eye display stream send failed: {exc}")
 
 
 async def _face_frame(request: web.Request) -> web.Response:

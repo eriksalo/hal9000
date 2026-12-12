@@ -5,6 +5,8 @@
  * Features:
  * - Movie-accurate HAL 9000 eye with gradient rings and smooth pulsing
  * - State-based color shifts (idle, listening, speaking)
+ * - Live WebSocket stream from the Pi: instant state changes, and an eye that
+ *   pulses with HAL's actual voice and stirs when it hears you (HTTP poll fallback)
  * - Face display mode with red-filtered JPEG streaming from Pi
  */
 
@@ -16,6 +18,7 @@
 #include <esp_display_panel.hpp>
 #include <lvgl.h>
 #include <TJpg_Decoder.h>
+#include <WebSocketsClient.h>
 #include "lvgl_v8_port.h"
 #include "secrets.h"
 
@@ -152,6 +155,18 @@ static float blink_mul = 1.0f;                  // brightness/core multiplier (b
 static float focus_flare = 0.0f;                // additive brightness bump on recognition
 static float focus_constrict = 1.0f;            // core radius multiplier on recognition
 
+// ---- Live stream from the backend (WebSocket /api/hal/ws) -------------------
+// Pushes display state the moment it changes plus voice/mic loudness at ~25 Hz.
+// While it is down the 1 Hz HTTP poll takes over and the eye falls back to its
+// synthetic speech flicker.
+static WebSocketsClient ws;
+static bool ws_started = false;
+static volatile bool ws_connected = false;
+static volatile float lvl_voice_tgt = 0.0f;     // HAL's voice loudness 0..1 (as it plays)
+static volatile float lvl_mic_tgt = 0.0f;       // mic loudness 0..1
+// Render-side, eased copies (fast attack, slower release) + "how much is HAL speaking".
+static float lvl_voice = 0.0f, lvl_mic = 0.0f, speak_w = 0.0f;
+
 // Face display objects
 static lv_obj_t *face_canvas = NULL;
 static lv_color_t *face_buffer = NULL;
@@ -179,9 +194,11 @@ void create_hal_eye(void);
 void create_face_display(void);
 void update_hal_eye(lv_timer_t *timer);
 void check_display_state(void);
+void apply_display_state(JsonDocument &doc);
 void fetch_face_frame(void);
 void show_eye_mode(void);
 void show_face_mode(void);
+static void on_ws_event(WStype_t type, uint8_t *payload, size_t length);
 bool tft_output(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t* bitmap);
 
 // JPEG decoder callback - draws to LVGL canvas
@@ -289,6 +306,13 @@ void setup()
         }
         Serial.printf("Backend URL: http://%s:%d/api/hal/display\n", api_host.c_str(), api_port);
 
+        // Live stream; reconnects on its own, and loop() polls over HTTP meanwhile.
+        ws.begin(api_host.c_str(), api_port, "/api/hal/ws");
+        ws.onEvent(on_ws_event);
+        ws.setReconnectInterval(2000);
+        ws.enableHeartbeat(15000, 3000, 2);
+        ws_started = true;
+
         lvgl_port_lock(-1);
         set_status_text("HAL 9000 Online");
         lvgl_port_unlock();
@@ -306,8 +330,11 @@ void loop()
 {
     unsigned long now = millis();
 
-    // Check display state every 1 second
-    if (now - last_display_check >= 1000) {
+    // Live stream: state changes and audio levels arrive here as they happen.
+    if (ws_started) ws.loop();
+
+    // Fallback: poll the display state every second while the stream is down.
+    if (!ws_connected && now - last_display_check >= 1000) {
         last_display_check = now;
         check_display_state();
     }
@@ -318,7 +345,7 @@ void loop()
         fetch_face_frame();
     }
 
-    delay(10);
+    delay(5);
 }
 
 void create_hal_eye(void)
@@ -545,8 +572,25 @@ void update_hal_eye(lv_timer_t *timer)
     float breathe = 0.5f + 0.5f * sinf(ms * c->breatheSpeed);
     float bright = (1.0f - c->breatheAmp) + c->breatheAmp * breathe;
 
-    // Speech-like jitter while speaking: an irregular, livelier envelope.
-    if (c->jitter > 0.01f) {
+    // --- Live audio: the eye is driven by the real sound ----------------------
+    // Fast attack / slower release so syllables punch and decay like a VU lamp.
+    float vt = ws_connected ? lvl_voice_tgt : 0.0f;
+    float mt = ws_connected ? lvl_mic_tgt : 0.0f;
+    lvl_voice += (vt - lvl_voice) * ((vt > lvl_voice) ? 0.55f : 0.22f);
+    lvl_mic   += (mt - lvl_mic)   * ((mt > lvl_mic)   ? 0.45f : 0.15f);
+    speak_w += (((eye_state == EYE_SPEAKING) ? 1.0f : 0.0f) - speak_w) * 0.12f;
+    // The mic also hears HAL's own voice; only let it move the eye when HAL is quiet.
+    float voice_gate = 1.0f - fminf(1.0f, lvl_voice * 3.0f);
+    float mic_eff = lvl_mic * (1.0f - speak_w) * voice_gate;
+
+    if (ws_connected) {
+        // Speaking: rest a little dim between words, swell with each syllable.
+        // Listening: a slight lift as your voice arrives.
+        bright *= 1.0f - 0.26f * speak_w + 0.50f * lvl_voice + 0.10f * mic_eff;
+    }
+
+    // Synthetic speech jitter: only when there is no live audio to follow.
+    if (c->jitter > 0.01f && !ws_connected) {
         float env = 0.5f + 0.5f * sinf(ms * 0.019f);
         env *= 0.6f + 0.4f * (0.5f + 0.5f * sinf(ms * 0.043f + 1.0f));
         bright = bright * (1.0f - c->jitter) + (0.72f + 0.6f * env) * c->jitter;
@@ -568,6 +612,9 @@ void update_hal_eye(lv_timer_t *timer)
     // slit and recognition briefly constricts it.
     float coreShim = 0.5f + 0.5f * sinf(ms * 0.006f);
     float coreR = (c->coreR + coreShim * 3.0f) * (0.35f + 0.65f * blink_mul) * focus_constrict;
+    coreR *= 1.0f + 0.45f * lvl_voice;                  // the core swells with HAL's voice
+    float waveAmp = c->waveAmp + 0.30f * mic_eff;       // your voice stirs the lens ripples
+    float halo = 0.8f * lvl_voice + 1.6f * mic_eff;     // ...and lights a soft ring at the rim
 
     // --- Build the radial color profile (one entry per pixel-radius) ----------
     // Kept at full 8-bit precision; dithered down to RGB565 during the fill so the
@@ -594,7 +641,7 @@ void update_hal_eye(lv_timer_t *timer)
             float t = (fr - EYE_R_HALO) / (EYE_R_LENS - EYE_R_HALO);   // 0 inner -> 1 outer
             float radial = 1.0f - 0.72f * t;                           // brighter toward center
             float phase = c->waveFreq * t * 6.2832f + c->waveDir * ms * c->waveSpeed;
-            float f = radial * bright * (1.0f + c->waveAmp * sinf(phase));
+            float f = radial * bright * (1.0f + waveAmp * sinf(phase));
             if (acc_amp > 0.002f) {               // expanding accent band
                 float d = fr - acc_r;
                 f += acc_amp * expf(-(d * d) / 180.f);
@@ -607,7 +654,8 @@ void update_hal_eye(lv_timer_t *timer)
             // 1 - 0.72 = 0.28) so there is no brightness step/ring at the boundary.
             float t = (fr - EYE_R_LENS) / (EYE_R_GLOW - EYE_R_LENS);
             float fall = (1.0f - t) * (1.0f - t);
-            float f = 0.28f * fall * bright * c->glowLevel;
+            // The audio halo ramps in from zero at the lens edge, so it stays seamless.
+            float f = 0.28f * fall * bright * (c->glowLevel + halo * 4.0f * t);
             R = hotR * f;
             G = hotG * f * 0.7f;
         }
@@ -681,6 +729,120 @@ void update_hal_eye(lv_timer_t *timer)
     lv_obj_invalidate(eye_canvas);
 }
 
+// Apply a display payload ({"mode","state","person","emotion"}) from either the
+// WebSocket stream or the HTTP poll.
+void apply_display_state(JsonDocument &doc)
+{
+    // Get mode
+    const char* mode = doc["mode"];
+    DisplayMode new_mode = (mode && strcmp(mode, "face") == 0) ? MODE_FACE : MODE_EYE;
+
+    // Get state -> which eye animation to play
+    if (doc["state"].is<const char*>()) {
+        hal_state = doc["state"].as<String>();
+        EyeState ns;
+        if (hal_state == "speaking")       ns = EYE_SPEAKING;
+        else if (hal_state == "thinking")  ns = EYE_THINKING;
+        else if (hal_state == "listening") ns = EYE_LISTENING;
+        else                               ns = EYE_IDLE;   // idle / offline
+        // Legacy substring fallback for older backends.
+        if (ns == EYE_IDLE) {
+            if (hal_state.indexOf("awaiting") >= 0 || hal_state.indexOf("listening") >= 0)
+                ns = EYE_LISTENING;
+            else if (hal_state.indexOf("asking") >= 0 || hal_state.indexOf("confirming") >= 0 ||
+                     hal_state.indexOf("speaking") >= 0)
+                ns = EYE_SPEAKING;
+        }
+        if (ns != eye_state) {
+            eye_state_prev = eye_state;
+            eye_state = ns;
+            eye_accent_t0 = millis();   // trigger the transition accent ring
+        }
+        hal_listening = (eye_state == EYE_LISTENING);
+        hal_speaking  = (eye_state == EYE_SPEAKING);
+    }
+
+    // Get emotion -> overlay that overrides the state's color/motion.
+    if (doc["emotion"].is<const char*>()) {
+        Emotion ne = emotion_from_str(doc["emotion"].as<String>());
+        if (ne != emotion) {
+            emotion_prev = emotion;
+            emotion = ne;
+            eye_accent_t0 = millis();   // pulse on mood change too
+        }
+    } else {
+        emotion = EMO_NONE;
+    }
+
+    // Get person name. A fresh recognition triggers the focus flare.
+    if (doc["person"].is<const char*>()) {
+        String p = doc["person"].as<String>();
+        if (p.length() > 0 && current_person.length() == 0) focus_t0 = millis();
+        current_person = p;
+    } else {
+        current_person = "";
+    }
+
+    // Switch modes if needed
+    if (new_mode != current_mode) {
+        current_mode = new_mode;
+        lvgl_port_lock(-1);
+        if (current_mode == MODE_FACE) {
+            show_face_mode();
+        } else {
+            show_eye_mode();
+        }
+        lvgl_port_unlock();
+    }
+
+    // Status text: a recognized person's name (held ~2 min by the backend after
+    // they were last seen) takes priority; the eye's color still conveys HAL's
+    // state. Redrawn only when it changes - the stream calls this far more often
+    // than the old 1 Hz poll did.
+    static String status_shown = "";
+    const char *want;
+    if (current_person.length() > 0)       want = current_person.c_str();
+    else if (eye_state == EYE_LISTENING)   want = "Listening...";
+    else if (eye_state == EYE_THINKING)    want = "Thinking...";
+    else if (eye_state == EYE_SPEAKING)    want = "Speaking...";
+    else                                   want = "HAL 9000 Online";
+    if (status_shown != want) {
+        status_shown = want;
+        lvgl_port_lock(-1);
+        set_status_text(want);
+        lvgl_port_unlock();
+    }
+}
+
+// WebSocket events from the backend stream.
+static void on_ws_event(WStype_t type, uint8_t *payload, size_t length)
+{
+    switch (type) {
+    case WStype_CONNECTED:
+        ws_connected = true;
+        Serial.println("Stream connected");
+        break;
+    case WStype_DISCONNECTED:
+        if (ws_connected) Serial.println("Stream lost; falling back to polling");
+        ws_connected = false;
+        lvl_voice_tgt = 0.0f;
+        lvl_mic_tgt = 0.0f;
+        break;
+    case WStype_TEXT: {
+        JsonDocument doc;
+        if (deserializeJson(doc, (const char *)payload, length)) break;
+        if (doc["v"].is<float>()) {                 // {"v": voice, "m": mic} loudness, 0..1
+            lvl_voice_tgt = constrain(doc["v"].as<float>(), 0.0f, 1.0f);
+            lvl_mic_tgt   = constrain(doc["m"] | 0.0f, 0.0f, 1.0f);
+        }
+        if (doc["state"].is<const char*>()) apply_display_state(doc);
+        break;
+    }
+    default:
+        break;
+    }
+}
+
 void check_display_state(void)
 {
     if (WiFi.status() != WL_CONNECTED) {
@@ -699,86 +861,7 @@ void check_display_state(void)
         String response = http.getString();
 
         JsonDocument doc;
-        if (!deserializeJson(doc, response)) {
-            // Get mode
-            const char* mode = doc["mode"];
-            DisplayMode new_mode = (strcmp(mode, "face") == 0) ? MODE_FACE : MODE_EYE;
-
-            // Get state -> which eye animation to play
-            if (doc["state"].is<const char*>()) {
-                hal_state = doc["state"].as<String>();
-                EyeState ns;
-                if (hal_state == "speaking")       ns = EYE_SPEAKING;
-                else if (hal_state == "thinking")  ns = EYE_THINKING;
-                else if (hal_state == "listening") ns = EYE_LISTENING;
-                else                               ns = EYE_IDLE;   // idle / offline
-                // Legacy substring fallback for older backends.
-                if (ns == EYE_IDLE) {
-                    if (hal_state.indexOf("awaiting") >= 0 || hal_state.indexOf("listening") >= 0)
-                        ns = EYE_LISTENING;
-                    else if (hal_state.indexOf("asking") >= 0 || hal_state.indexOf("confirming") >= 0 ||
-                             hal_state.indexOf("speaking") >= 0)
-                        ns = EYE_SPEAKING;
-                }
-                if (ns != eye_state) {
-                    eye_state_prev = eye_state;
-                    eye_state = ns;
-                    eye_accent_t0 = millis();   // trigger the transition accent ring
-                }
-                hal_listening = (eye_state == EYE_LISTENING);
-                hal_speaking  = (eye_state == EYE_SPEAKING);
-            }
-
-            // Get emotion -> overlay that overrides the state's color/motion.
-            if (doc["emotion"].is<const char*>()) {
-                Emotion ne = emotion_from_str(doc["emotion"].as<String>());
-                if (ne != emotion) {
-                    emotion_prev = emotion;
-                    emotion = ne;
-                    eye_accent_t0 = millis();   // pulse on mood change too
-                }
-            } else {
-                emotion = EMO_NONE;
-            }
-
-            // Get person name. A fresh recognition triggers the focus flare.
-            if (doc["person"].is<const char*>()) {
-                String p = doc["person"].as<String>();
-                if (p.length() > 0 && current_person.length() == 0) focus_t0 = millis();
-                current_person = p;
-            } else {
-                current_person = "";
-            }
-
-            // Switch modes if needed
-            if (new_mode != current_mode) {
-                current_mode = new_mode;
-                lvgl_port_lock(-1);
-                if (current_mode == MODE_FACE) {
-                    show_face_mode();
-                } else {
-                    show_eye_mode();
-                }
-                lvgl_port_unlock();
-            }
-
-            // Update status label. A recognized person's name (held ~2 min by
-            // the backend after they were last seen) takes priority and shows
-            // under the eye; the eye's color still conveys HAL's state.
-            lvgl_port_lock(-1);
-            if (current_person.length() > 0) {
-                set_status_text(current_person.c_str());
-            } else if (eye_state == EYE_LISTENING) {
-                set_status_text("Listening...");
-            } else if (eye_state == EYE_THINKING) {
-                set_status_text("Thinking...");
-            } else if (eye_state == EYE_SPEAKING) {
-                set_status_text("Speaking...");
-            } else {
-                set_status_text("HAL 9000 Online");
-            }
-            lvgl_port_unlock();
-        }
+        if (!deserializeJson(doc, response)) apply_display_state(doc);
     } else if (httpCode < 0) {
         Serial.println("Display check failed: " + String(httpCode));
     }
