@@ -31,6 +31,9 @@ class Camera:
         self._thread: threading.Thread | None = None
         self._device: Any = None
         self._camera_down = False
+        self._backoff_base = 3.0
+        self._backoff_max = 30.0
+        self._backoff = self._backoff_base
         self.camera_type = config.camera_type if (config.camera_type != "picamera2" or PICAMERA2_AVAILABLE) else "opencv"
         if config.camera_type == "picamera2" and not PICAMERA2_AVAILABLE:
             logger.warning("picamera2 not available; falling back to OpenCV camera")
@@ -80,8 +83,9 @@ class Camera:
 
     def _capture_loop(self) -> None:
         # Retry forever so a dropped camera (marginal CSI cable) recovers on its
-        # own instead of killing the thread until a full restart. Log the first
-        # failure and the recovery, not every retry.
+        # own instead of killing the thread until a full restart. Back off on
+        # repeated failure so an absent camera is probed occasionally, not
+        # hammered — and log the first failure and the recovery, not every retry.
         while self._running:
             try:
                 if self.camera_type == "picamera2":
@@ -90,21 +94,31 @@ class Camera:
                     self._loop_opencv()
             except Exception as exc:
                 if not self._camera_down:
-                    logger.warning(f"Camera unavailable ({exc}); retrying until it returns")
+                    logger.warning(f"Camera unavailable ({exc}); retrying (backoff up to {self._backoff_max:.0f}s)")
                     self._camera_down = True
             finally:
                 self._release()
             if self._running:
-                time.sleep(3.0)
+                time.sleep(self._backoff)
+                self._backoff = min(self._backoff * 2, self._backoff_max)
         logger.info("Camera loop stopped")
 
     def _loop_picamera2(self) -> None:
+        # Constructing Picamera2() when libcamera sees no camera raises partway
+        # through __init__ — after the camera-manager event pipe is allocated but
+        # before the object is closeable — so _release() cannot free it and a pipe
+        # pair leaks on every retry, eventually exhausting the process fd table
+        # (which then breaks the :8080 server's socket.accept()). Gate on the
+        # singleton camera manager so we never build a doomed object.
+        if not Picamera2.global_camera_info():
+            raise RuntimeError("no camera detected by libcamera")
         self._device = Picamera2()
         config = self._device.create_preview_configuration(
             main={"format": "RGB888", "size": (self.config.width, self.config.height)}, buffer_count=4
         )
         self._device.configure(config)
         self._device.start()
+        self._backoff = self._backoff_base
         if self._camera_down:
             logger.info("Camera reconnected")
             self._camera_down = False
@@ -123,6 +137,7 @@ class Camera:
         self._device = cv2.VideoCapture(self.config.camera_index)
         if not self._device.isOpened():
             raise RuntimeError(f"cannot open camera index {self.config.camera_index}")
+        self._backoff = self._backoff_base
         if self._camera_down:
             logger.info("Camera reconnected")
             self._camera_down = False
