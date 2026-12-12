@@ -36,6 +36,11 @@ class HALState:
     emotion_until: float = 0.0
     # Live mic / voice loudness for the voice-reactive eye (fed by the pipeline taps).
     levels: AudioLevels = field(default_factory=AudioLevels)
+    # Where the eye should look (screen-space x, y in -1..1; see hal/vision/gaze.py).
+    # Face detection misses frames, so a target is held briefly before the eye lets go.
+    gaze: tuple[float, float] | None = None
+    gaze_at: float = 0.0
+    gaze_hold_secs: float = 2.5
 
     def set_mode(self, mode: HALMode) -> None:
         self.mode = mode
@@ -45,6 +50,16 @@ class HALState:
         self.emotion = emotion
         self.emotion_until = time.time() + ttl if emotion else 0.0
         self.updated_at = time.time()
+
+    def set_gaze(self, gaze: tuple[float, float] | None, now: float | None = None) -> None:
+        """Record a face position; ``None`` (no face this frame) lets the last one age out."""
+        if gaze is not None:
+            self.gaze = gaze
+            self.gaze_at = time.monotonic() if now is None else now
+
+    def current_gaze(self, now: float | None = None) -> tuple[float, float] | None:
+        now = time.monotonic() if now is None else now
+        return self.gaze if (self.gaze is not None and now - self.gaze_at <= self.gaze_hold_secs) else None
 
     def display_payload(self) -> dict:
         """Payload for GET /api/hal/display (consumed by the ESP32 firmware)."""

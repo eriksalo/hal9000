@@ -8,6 +8,7 @@ import pytest
 from hal.audio_level import AudioLevels, pcm_level
 from hal.display_stream import DisplayStream
 from hal.state import HALState
+from hal.vision.gaze import gaze_target, pick_face
 
 
 def tone(amplitude: float, samples: int = 640) -> bytes:
@@ -70,3 +71,43 @@ def test_stream_sends_levels_while_they_change_and_a_final_zero() -> None:
     assert stream.messages(now=100.08) == []  # unchanged level: nothing to say
     assert stream.messages(now=100.5) == [{"v": 0.0, "m": 0.0}]  # audio stopped -> eye goes dark
     assert stream.messages(now=100.54) == []
+
+
+# face locations are (top, right, bottom, left) in a 1000 x 500 frame
+LEFT_SMALL = (200, 150, 300, 50)
+RIGHT_BIG = (100, 950, 400, 650)
+
+
+def test_gaze_is_mirrored_and_centred_on_the_face() -> None:
+    assert gaze_target([], 1000, 500) is None
+    assert gaze_target([("Erik", (200, 550, 300, 450))], 1000, 500) == (0.0, 0.0)
+    x, y = gaze_target([("Erik", LEFT_SMALL)], 1000, 500)
+    assert x > 0.9  # image left -> the viewer's right on the screen
+    assert y == pytest.approx(0.0)
+    x, _ = gaze_target([("Erik", LEFT_SMALL)], 1000, 500, mirror_x=False)
+    assert x < -0.9
+
+
+def test_gaze_prefers_the_person_in_conversation_then_the_nearest_face() -> None:
+    faces = [("Erik", LEFT_SMALL), ("Unknown", RIGHT_BIG)]
+    assert pick_face(faces) == RIGHT_BIG
+    assert pick_face(faces, prefer="Erik") == LEFT_SMALL
+    assert pick_face(faces, prefer="Dave") == RIGHT_BIG
+
+
+def test_gaze_is_held_through_missed_frames_then_released() -> None:
+    state = HALState()
+    state.set_gaze((0.5, -0.2), now=50.0)
+    state.set_gaze(None, now=51.0)  # detector missed a frame: keep looking
+    assert state.current_gaze(now=52.0) == (0.5, -0.2)
+    assert state.current_gaze(now=53.0) is None
+
+
+def test_stream_sends_gaze_on_change_and_null_when_lost() -> None:
+    state = HALState()
+    stream = DisplayStream(state)
+    stream.messages(now=100.0)
+    state.set_gaze((0.314, -0.1), now=100.0)
+    assert stream.messages(now=100.04) == [{"g": [0.31, -0.1]}]
+    assert stream.messages(now=100.08) == []
+    assert stream.messages(now=103.0)[-1] == {"g": None}

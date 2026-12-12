@@ -10,10 +10,12 @@ from loguru import logger
 
 from hal.config import VisionConfig
 from hal.vision.camera import Camera
-from hal.vision.faces import UNKNOWN, FaceRecognizer
+from hal.vision.faces import UNKNOWN, FaceLocation, FaceRecognizer
 from hal.vision.tracker import PersonTracker, PresenceEvent
 
 PresenceCallback = Callable[[PresenceEvent], Awaitable[None]]
+# (detections, frame_width, frame_height) for every analysed frame, faces or not.
+DetectionsCallback = Callable[[list[tuple[str, FaceLocation]], int, int], None]
 
 
 class PresenceMonitor:
@@ -27,11 +29,16 @@ class PresenceMonitor:
             greeting_cooldown=config.greeting_cooldown_secs,
         )
         self._callbacks: list[PresenceCallback] = []
+        self._detection_callbacks: list[DetectionsCallback] = []
         self._task: asyncio.Task | None = None
         self._last_unknown_encoding: np.ndarray | None = None
 
     def on_presence(self, callback: PresenceCallback) -> None:
         self._callbacks.append(callback)
+
+    def on_detections(self, callback: DetectionsCallback) -> None:
+        """Called with every frame's faces and the frame size (drives the eye's gaze)."""
+        self._detection_callbacks.append(callback)
 
     async def start(self) -> None:
         self.camera.start()
@@ -66,6 +73,9 @@ class PresenceMonitor:
                     detections.append((name, location))
                     if name == UNKNOWN:
                         self._last_unknown_encoding = encoding
+                height, width = frame.shape[:2]
+                for detections_callback in self._detection_callbacks:
+                    detections_callback(detections, width, height)
                 event = self.tracker.update(detections)
                 if event:
                     logger.info(f"Presence: arrived={event.arrived} departed={event.departed}")

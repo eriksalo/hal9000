@@ -25,6 +25,7 @@ from hal.services.volume import VolumeControl
 from hal.state import HALState
 from hal.vision.camera import Camera
 from hal.vision.faces import UNKNOWN, FaceRecognizer
+from hal.vision.gaze import gaze_target
 from hal.vision.presence import PresenceMonitor
 from hal.vision.tracker import PresenceEvent
 from hal.wake import WakeWordListener, choose_wake_person
@@ -64,6 +65,7 @@ class AppContext:
             self.recognizer = FaceRecognizer(config.vision.face_database, tolerance=config.vision.face_tolerance)
             self.presence = PresenceMonitor(config.vision, camera=self.camera, recognizer=self.recognizer)
             self.presence.on_presence(self._on_presence)
+            self.presence.on_detections(self._on_detections)
         self.wake: WakeWordListener | None = None
         if config.wake.enabled:
             self.wake = WakeWordListener(
@@ -194,6 +196,10 @@ class AppContext:
             await self._session_task
 
     # ---- presence --------------------------------------------------------------------
+
+    def _on_detections(self, detections: list, width: int, height: int) -> None:
+        """Point the eye at whoever HAL is talking to, else at the nearest face."""
+        self.state.set_gaze(gaze_target(detections, width, height, prefer=self.state.person))
 
     async def _on_presence(self, event: PresenceEvent) -> None:
         tracker = self.presence.tracker if self.presence else None
