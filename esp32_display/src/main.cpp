@@ -77,8 +77,8 @@ static uint8_t    *eye_dist = NULL;     // per-pixel distance from center (EYE_D
 static lv_obj_t  *status_canvas = NULL;
 static lv_color_t *status_buffer = NULL;  // TRUE_COLOR_ALPHA, PSRAM
 
-// Redraw the status canvas with new text: clear to transparent, snug dark pill,
-// red text centered. Rotation/position are set once on the object (see setup).
+// Redraw the status canvas with new text: clear to transparent, red text
+// centered directly over the eye (no backing). Rotation/position are set once on the object (see setup).
 // Callers must already hold the LVGL lock.
 static void set_status_text(const char *txt)
 {
@@ -89,18 +89,6 @@ static void set_status_text(const char *txt)
 
     lv_point_t sz;
     lv_txt_get_size(&sz, txt, font, 0, 0, STATUS_CANVAS_W, LV_TEXT_FLAG_NONE);
-
-    lv_coord_t pill_w = sz.x + 28;
-    if (pill_w > STATUS_CANVAS_W) pill_w = STATUS_CANVAS_W;
-    lv_coord_t pill_h = sz.y + 10;
-    if (pill_h > STATUS_CANVAS_H) pill_h = STATUS_CANVAS_H;
-    lv_draw_rect_dsc_t rdsc;
-    lv_draw_rect_dsc_init(&rdsc);
-    rdsc.bg_color = lv_color_black();
-    rdsc.bg_opa = LV_OPA_50;
-    rdsc.radius = 12;
-    lv_canvas_draw_rect(status_canvas, (STATUS_CANVAS_W - pill_w) / 2,
-                        (STATUS_CANVAS_H - pill_h) / 2, pill_w, pill_h, &rdsc);
 
     lv_draw_label_dsc_t ldsc;
     lv_draw_label_dsc_init(&ldsc);
