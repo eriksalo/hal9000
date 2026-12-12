@@ -10,10 +10,10 @@ Two message shapes, both small JSON objects:
         Live loudness, 0..1: ``v`` = HAL's voice as it plays, ``m`` = the mic.
         Sent only while it changes, so a silent room costs nothing.
 
-    {"g": [0.31, -0.12]}   /   {"g": null}
+    {"g": [0.31, -0.12]}   /   {"g": []}
         Where the eye should look: screen-space x, y in -1..1 toward the face
-        HAL is attending to, or null once nobody has been visible for a moment.
-        Sent only when it changes.
+        HAL is attending to, or an empty list once nobody has been visible for
+        a moment. Sent only when it changes; the eye keeps the last target.
 
 The transport (aiohttp) lives in ``status_server.py``; this is the pure logic.
 """
@@ -53,5 +53,5 @@ class DisplayStream:
         gaze = (round(gaze[0], 2), round(gaze[1], 2)) if gaze else None
         if gaze != self._last_gaze:
             self._last_gaze = gaze
-            out.append({"g": list(gaze) if gaze else None})
+            out.append({"g": list(gaze) if gaze else []})
         return out

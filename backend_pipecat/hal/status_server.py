@@ -11,6 +11,7 @@ Endpoints (compatible with the firmware in ``esp32_display/``):
     GET  /api/hal/status                -> runtime state + presence debug info
     POST /api/hal/speak  {"text": ...}  -> HAL says the text (if a session is active)
     POST /api/hal/volume {"level": 0-100}-> set speaker output volume
+    POST /api/hal/gaze   {"x": -1..1, "y": -1..1} -> point the eye by hand (held ~2.5 s; for tuning)
     POST /api/hal/register {"name": ...}-> register the last unknown face under a name
     POST /api/hal/start  {"name": ...}  -> start a conversation manually
     POST /api/hal/end                   -> end the active conversation
@@ -274,6 +275,7 @@ def create_status_app(ctx: "AppContext") -> web.Application:
             web.post("/api/hal/rename", _rename_person),
             web.post("/api/hal/speak", _speak),
             web.post("/api/hal/volume", _volume),
+            web.post("/api/hal/gaze", _gaze),
             web.post("/api/hal/register", _register),
             web.post("/api/hal/start", _start),
             web.post("/api/hal/end", _end),
@@ -417,6 +419,19 @@ async def _volume(request: web.Request) -> web.Response:
         return web.json_response({"error": "could not set volume"}, status=500)
     ctx.state.volume = new
     return web.json_response({"volume": new})
+
+
+async def _gaze(request: web.Request) -> web.Response:
+    """Point the eye manually, as if a face were at (x, y). Face detection overrides it."""
+    ctx: AppContext = request.app["ctx"]
+    body = await request.json() if request.can_read_body else {}
+    try:
+        x = max(-1.0, min(1.0, float(body.get("x", 0.0))))
+        y = max(-1.0, min(1.0, float(body.get("y", 0.0))))
+    except (TypeError, ValueError):
+        return web.json_response({"error": "x and y must be numbers in -1..1"}, status=400)
+    ctx.state.set_gaze((x, y))
+    return web.json_response({"gaze": [x, y]})
 
 
 async def _register(request: web.Request) -> web.Response:

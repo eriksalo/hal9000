@@ -103,11 +103,11 @@ def test_gaze_is_held_through_missed_frames_then_released() -> None:
     assert state.current_gaze(now=53.0) is None
 
 
-def test_stream_sends_gaze_on_change_and_null_when_lost() -> None:
+def test_stream_sends_gaze_on_change_and_empty_when_lost() -> None:
     state = HALState()
     stream = DisplayStream(state)
     stream.messages(now=100.0)
     state.set_gaze((0.314, -0.1), now=100.0)
     assert stream.messages(now=100.04) == [{"g": [0.31, -0.1]}]
     assert stream.messages(now=100.08) == []
-    assert stream.messages(now=103.0)[-1] == {"g": None}
+    assert stream.messages(now=103.0)[-1] == {"g": []}

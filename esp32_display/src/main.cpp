@@ -8,6 +8,7 @@
  * - Live WebSocket stream from the Pi: instant state changes, and an eye that
  *   pulses with HAL's actual voice and stirs when it hears you (HTTP poll fallback)
  * - Over-the-air firmware updates (ArduinoOTA, password in secrets.h)
+ * - Looks at people: face position from the Pi drives a two-layer parallax gaze
  * - No WiFi? Opens a "hal9000" hotspot and shows a QR code for phone setup
  * - Face display mode with red-filtered JPEG streaming from Pi
  */
@@ -151,9 +152,21 @@ static Emotion emotion_from_str(const String &s) {
     return EMO_NONE;
 }
 
-// ---- Gaze: the eye looks around by translating its canvas a few px ----------
-static float gaze_cur_x = 0, gaze_cur_y = 0;    // applied offset (eased)
-static float gaze_tgt_x = 0, gaze_tgt_y = 0;    // desired offset
+// ---- Gaze: the eye looks at people -------------------------------------------
+// Rendered as two layers that slide by different amounts: the hot core + halo
+// (deep in the lens) move the most, the lens body a little, and the specular
+// glint (the front glass) almost not at all. That parallax is what gives the
+// eye depth and makes it read as *looking* rather than sliding.
+#define GAZE_TRACK_PX   18.0f       // gaze units (px) at the edge of the camera's view
+#define GAZE_INNER_GAIN 1.6f        // core + halo layer travel per gaze unit
+#define GAZE_OUTER_GAIN 0.5f        // lens body layer travel per gaze unit
+#define EYE_IN_N        48          // inner-layer profile entries (covers r < EYE_R_HALO)
+#define EYE_IN_FEATHER  12.0f       // px over which the inner layer fades into the lens
+static float gaze_cur_x = 0, gaze_cur_y = 0;    // applied gaze (eased), in gaze units
+static float gaze_tgt_x = 0, gaze_tgt_y = 0;    // desired gaze
+// Face position from the backend stream: x,y in -1..1 (screen space), 0 = no face.
+static volatile float gaze_live_x = 0.0f, gaze_live_y = 0.0f;
+static volatile unsigned long gaze_live_at = 0;
 static unsigned long gaze_next_move = 0;        // when to pick a new idle target
 static unsigned long snark_roll_t0 = 0;         // snarky eye-roll cycle
 
@@ -521,12 +534,19 @@ static void update_eye_expression(float ms)
     unsigned long now = millis();
 
     // --- Gaze target by context ---------------------------------------------
+    float gaze_ease = 0.10f;
     if (emotion == EMO_SNARKY) {
         // Sidelong and unimpressed, with a periodic eye-roll.
         unsigned long dt = now - snark_roll_t0;
         if (dt > 6500) { snark_roll_t0 = now; dt = 0; }
         if (dt < 440) { gaze_tgt_x = 4.f;  gaze_tgt_y = -18.f; }   // the roll
         else          { gaze_tgt_x = 15.f; gaze_tgt_y = 6.f;   }   // back to sidelong
+    } else if (gaze_live_at) {
+        // Someone is in view: follow them, slowly and without wavering. The backend
+        // only sends changes (and an explicit "nobody"), so a target does not expire.
+        gaze_tgt_x = gaze_live_x * GAZE_TRACK_PX;
+        gaze_tgt_y = gaze_live_y * GAZE_TRACK_PX * 0.75f;
+        gaze_ease = 0.06f;
     } else if (emotion == EMO_OMINOUS || current_person.length() > 0) {
         gaze_tgt_x = 0.f; gaze_tgt_y = 0.f;                        // locked dead-on
     } else if (emotion == EMO_NONE && eye_state == EYE_IDLE) {
@@ -538,10 +558,8 @@ static void update_eye_expression(float ms)
     } else {
         gaze_tgt_x = 0.f; gaze_tgt_y = 0.f;                        // engaged -> straight
     }
-    gaze_cur_x += (gaze_tgt_x - gaze_cur_x) * 0.10f;
-    gaze_cur_y += (gaze_tgt_y - gaze_cur_y) * 0.10f;
-    lv_obj_set_style_translate_x(eye_canvas, (int)gaze_cur_x, 0);
-    lv_obj_set_style_translate_y(eye_canvas, (int)gaze_cur_y, 0);
+    gaze_cur_x += (gaze_tgt_x - gaze_cur_x) * gaze_ease;
+    gaze_cur_y += (gaze_tgt_y - gaze_cur_y) * gaze_ease;
 
     // --- Blink: a quick V-shaped collapse of brightness + core --------------
     if (blink_next == 0) blink_next = now + (unsigned long)random(2500, 7000);
@@ -696,8 +714,14 @@ void update_hal_eye(lv_timer_t *timer)
     // --- Build the radial color profile (one entry per pixel-radius) ----------
     // Kept at full 8-bit precision; dithered down to RGB565 during the fill so the
     // smooth gradient doesn't show concentric banding on the panel.
+    // Two layers: prof* is the lens body + glow (with plain lens where the core
+    // would be), in* is the core + halo that slides over it with the gaze.
     static uint8_t profR[256], profG[256], profB[256];
+    static uint8_t inR[EYE_IN_N], inG[EYE_IN_N], inB[EYE_IN_N], inA[EYE_IN_N];
     float hotR = c->hotR, hotG = c->hotG;
+    // Lens intensity at its inner edge; the outer layer continues it to the center.
+    float f0 = bright * (1.0f + waveAmp * sinf(c->waveDir * ms * c->waveSpeed));
+    if (f0 < 0.f) f0 = 0.f;
     for (int r = 0; r < EYE_PROFILE_MAX; r++) {
         float fr = (float)r;
         float R = 0.f, G = 0.f, B = 0.f;
@@ -740,6 +764,21 @@ void update_hal_eye(lv_timer_t *timer)
         if (R > 255.f) R = 255.f; if (R < 0.f) R = 0.f;
         if (G > 255.f) G = 255.f; if (G < 0.f) G = 0.f;
         if (B > 255.f) B = 255.f; if (B < 0.f) B = 0.f;
+
+        if (r < EYE_IN_N) {
+            if (fr < EYE_R_HALO) {
+                // Core + halo belong to the inner layer, feathered out at its rim...
+                float edge = (EYE_R_HALO - fr) / EYE_IN_FEATHER;
+                inR[r] = (uint8_t)R; inG[r] = (uint8_t)G; inB[r] = (uint8_t)B;
+                inA[r] = (edge >= 1.0f) ? 255 : (uint8_t)(edge * 255.0f);
+                // ...and the outer layer shows plain lens behind it.
+                R = hotR * f0; G = hotG * f0; B = 0.f;
+                if (R > 255.f) R = 255.f;
+                if (G > 255.f) G = 255.f;
+            } else {
+                inR[r] = inG[r] = inB[r] = inA[r] = 0;
+            }
+        }
         profR[r] = (uint8_t)R; profG[r] = (uint8_t)G; profB[r] = (uint8_t)B;
     }
     for (int r = EYE_PROFILE_MAX; r < 256; r++) { profR[r] = profG[r] = profB[r] = 0; }
@@ -761,11 +800,29 @@ void update_hal_eye(lv_timer_t *timer)
     };
     lv_color_t *fb = eye_buffer;
     uint8_t *dl = eye_dist;
+
+    // Layer offsets for this frame (whole pixels).
+    const int ox_out = (int)lroundf(gaze_cur_x * GAZE_OUTER_GAIN);
+    const int oy_out = (int)lroundf(gaze_cur_y * GAZE_OUTER_GAIN);
+    const int ox_in  = (int)lroundf(gaze_cur_x * GAZE_INNER_GAIN);
+    const int oy_in  = (int)lroundf(gaze_cur_y * GAZE_INNER_GAIN);
+
+    // Outer layer: the distance LUT read at a shifted position moves the whole
+    // lens body by (ox_out, oy_out) for free.
+    const int x_lo = (ox_out > 0) ? ox_out : 0;
+    const int x_hi = (ox_out < 0) ? EYE_CANVAS_SIZE + ox_out : EYE_CANVAS_SIZE;
     for (int y = 0; y < EYE_CANVAS_SIZE; y++) {
-        const uint8_t *brow = &bayer8[(y & 7) << 3];
-        uint8_t *drow = dl + (size_t)y * EYE_CANVAS_SIZE;
         lv_color_t *frow = fb + (size_t)y * EYE_CANVAS_SIZE;
-        for (int x = 0; x < EYE_CANVAS_SIZE; x++) {
+        int ys = y - oy_out;
+        if (ys < 0 || ys >= EYE_CANVAS_SIZE) {
+            for (int x = 0; x < EYE_CANVAS_SIZE; x++) frow[x] = lv_color_black();
+            continue;
+        }
+        const uint8_t *brow = &bayer8[(y & 7) << 3];
+        const uint8_t *drow = dl + (size_t)ys * EYE_CANVAS_SIZE - ox_out;   // drow[x] = dist at (x - ox_out)
+        for (int x = 0; x < x_lo; x++) frow[x] = lv_color_black();
+        for (int x = x_hi; x < EYE_CANVAS_SIZE; x++) frow[x] = lv_color_black();
+        for (int x = x_lo; x < x_hi; x++) {
             uint8_t d = drow[x];
             if (d >= EYE_PROFILE_MAX) { frow[x] = lv_color_black(); continue; }
             int bt = (int)brow[x & 7] - 32;         // -32..+31
@@ -779,13 +836,41 @@ void update_hal_eye(lv_timer_t *timer)
         }
     }
 
+    // Inner layer: core + halo composited over the lens at its own, larger offset.
+    const int icx = EYE_CANVAS_CENTER + ox_in, icy = EYE_CANVAS_CENTER + oy_in;
+    for (int y = icy - (EYE_IN_N - 1); y <= icy + (EYE_IN_N - 1); y++) {
+        int ys = y - oy_in;
+        if (y < 0 || y >= EYE_CANVAS_SIZE || ys < 0 || ys >= EYE_CANVAS_SIZE) continue;
+        const uint8_t *brow = &bayer8[(y & 7) << 3];
+        const uint8_t *drow = dl + (size_t)ys * EYE_CANVAS_SIZE;
+        lv_color_t *frow = fb + (size_t)y * EYE_CANVAS_SIZE;
+        for (int x = icx - (EYE_IN_N - 1); x <= icx + (EYE_IN_N - 1); x++) {
+            int xs = x - ox_in;
+            if (x < 0 || x >= EYE_CANVAS_SIZE || xs < 0 || xs >= EYE_CANVAS_SIZE) continue;
+            uint8_t d = drow[xs];
+            if (d >= EYE_IN_N) continue;
+            uint8_t alpha = inA[d];
+            if (alpha == 0) continue;
+            int bt = (int)brow[x & 7] - 32;
+            int r = inR[d] + ((bt * 10) >> 6);
+            int g = inG[d] + ((bt *  6) >> 6);
+            int b = inB[d] + ((bt * 10) >> 6);
+            if (r > 255) r = 255; else if (r < 0) r = 0;
+            if (g > 255) g = 255; else if (g < 0) g = 0;
+            if (b > 255) b = 255; else if (b < 0) b = 0;
+            lv_color_t ci = lv_color_make((uint8_t)r, (uint8_t)g, (uint8_t)b);
+            frow[x] = (alpha == 255) ? ci : lv_color_mix(ci, frow[x], alpha);
+        }
+    }
+
     // --- Specular glint: a bright highlight that orbits the lens -------------
     // During "thinking" it sweeps the mid-lens like a scanning beam; otherwise it
-    // hovers near the core like a reflection on glass.
+    // hovers near the center like a reflection on glass. It sits on the front of
+    // the lens, so it does not follow the gaze (it drifts slightly the other way).
     float ga = ms * c->glintSpeed;
     float orbitR = (eye_state == EYE_THINKING) ? 125.0f : (EYE_R_HALO * 0.55f);
-    int gcx = EYE_CANVAS_CENTER + (int)(cosf(ga) * orbitR) - 2;
-    int gcy = EYE_CANVAS_CENTER + (int)(sinf(ga) * orbitR) - 3;
+    int gcx = EYE_CANVAS_CENTER + (int)(cosf(ga) * orbitR - gaze_cur_x * 0.25f) - 2;
+    int gcy = EYE_CANVAS_CENTER + (int)(sinf(ga) * orbitR - gaze_cur_y * 0.25f) - 3;
     const int gr = 7;
     for (int dy = -gr; dy <= gr; dy++) {
         int py = gcy + dy;
@@ -898,6 +983,7 @@ static void on_ws_event(WStype_t type, uint8_t *payload, size_t length)
         ws_connected = false;
         lvl_voice_tgt = 0.0f;
         lvl_mic_tgt = 0.0f;
+        gaze_live_at = 0;
         break;
     case WStype_TEXT: {
         JsonDocument doc;
@@ -905,6 +991,16 @@ static void on_ws_event(WStype_t type, uint8_t *payload, size_t length)
         if (doc["v"].is<float>()) {                 // {"v": voice, "m": mic} loudness, 0..1
             lvl_voice_tgt = constrain(doc["v"].as<float>(), 0.0f, 1.0f);
             lvl_mic_tgt   = constrain(doc["m"] | 0.0f, 0.0f, 1.0f);
+        }
+        if (doc["g"].is<JsonArray>()) {             // {"g": [x, y]} look here; {"g": []} nobody in view
+            JsonArray g = doc["g"].as<JsonArray>();
+            if (g.size() == 2) {
+                gaze_live_x = constrain(g[0] | 0.0f, -1.0f, 1.0f);
+                gaze_live_y = constrain(g[1] | 0.0f, -1.0f, 1.0f);
+                gaze_live_at = millis() | 1;        // never 0, which means "no face"
+            } else {
+                gaze_live_at = 0;
+            }
         }
         if (doc["state"].is<const char*>()) apply_display_state(doc);
         break;
