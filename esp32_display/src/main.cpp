@@ -93,12 +93,26 @@ static lv_color_t *status_buffer = NULL;  // TRUE_COLOR_ALPHA, PSRAM
 static void set_status_text(const char *txt)
 {
     if (status_canvas == NULL) return;
-    const lv_font_t *font = &lv_font_montserrat_48;
+
+    // Largest font that keeps the text on ONE line inside the round screen. At
+    // 48 px a long status ("HAL 9000 Online") wrapped to two lines, taller than
+    // the canvas, and was clipped top and bottom. The limit is the width of the
+    // circle where the text sits (UI_LABEL_RADIUS below center), less a margin.
+    static const lv_font_t *const fonts[] = {
+        &lv_font_montserrat_48, &lv_font_montserrat_32, &lv_font_montserrat_24, &lv_font_montserrat_20,
+    };
+    const float edge_y = UI_LABEL_RADIUS + 30.0f;            // lower edge of the text line
+    lv_coord_t max_w = (lv_coord_t)(2.0f * sqrtf(240.0f * 240.0f - edge_y * edge_y)) - 16;
+    if (max_w > STATUS_CANVAS_W) max_w = STATUS_CANVAS_W;
+    const lv_font_t *font = fonts[sizeof(fonts) / sizeof(fonts[0]) - 1];
+    lv_point_t sz = {0, 0};
+    for (size_t i = 0; i < sizeof(fonts) / sizeof(fonts[0]); i++) {
+        lv_txt_get_size(&sz, txt, fonts[i], 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);   // unwrapped width
+        if (sz.x <= max_w) { font = fonts[i]; break; }
+    }
+    lv_txt_get_size(&sz, txt, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
 
     lv_canvas_fill_bg(status_canvas, lv_color_black(), LV_OPA_TRANSP);
-
-    lv_point_t sz;
-    lv_txt_get_size(&sz, txt, font, 0, 0, STATUS_CANVAS_W, LV_TEXT_FLAG_NONE);
 
     lv_draw_label_dsc_t ldsc;
     lv_draw_label_dsc_init(&ldsc);
