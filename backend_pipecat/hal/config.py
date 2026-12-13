@@ -104,6 +104,10 @@ class AudioConfig:
     # Output volume (ALSA mixer on the ReSpeaker). Empty card = auto-detect.
     mixer_card: str = ""
     mixer_control: str = "PCM"
+    # Volume HAL boots at, so a reboot can't leave it at 100% (which overwhelms
+    # the XVF3800 AEC and brings the echo back). AUDIO_STARTUP_VOLUME=off keeps
+    # whatever the mixer is already at.
+    startup_volume: int | None = 70
 
 
 @dataclass(frozen=True)
@@ -212,6 +216,14 @@ def _optional_int(name: str) -> int | None:
     return int(raw) if raw else None
 
 
+def _startup_volume() -> int | None:
+    """AUDIO_STARTUP_VOLUME: a 0-100 level, or off/none/-1 to leave the mixer alone."""
+    raw = _env("AUDIO_STARTUP_VOLUME")
+    if raw.lower() in {"off", "none", "-1"}:
+        return None
+    return int(raw) if raw else 70
+
+
 def load_config(dotenv_path: Path | None = None) -> HALConfig:
     """Build a :class:`HALConfig` from the environment (loading ``.env`` first)."""
     load_dotenv(dotenv_path)
@@ -263,6 +275,7 @@ def load_config(dotenv_path: Path | None = None) -> HALConfig:
             echo_mute_hangover_secs=_env_float("ECHO_MUTE_HANGOVER_SECS", 0.4),
             mixer_card=_env("AUDIO_MIXER_CARD", ""),
             mixer_control=_env("AUDIO_MIXER_CONTROL", "PCM"),
+            startup_volume=_startup_volume(),
         ),
         turn=TurnConfig(
             smart_turn_enabled=_env_bool("SMART_TURN_ENABLED", True),

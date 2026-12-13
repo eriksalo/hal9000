@@ -89,7 +89,12 @@ class AppContext:
     async def start(self) -> None:
         self.http = aiohttp.ClientSession()
         if self.volume.available:
-            self.state.volume = await self.volume.get()
+            target = self.config.audio.startup_volume
+            if target is not None:
+                self.state.volume = await self.volume.set(target)
+                logger.info(f"Startup volume set to {self.state.volume}%")
+            else:
+                self.state.volume = await self.volume.get()
         if self.presence:
             await self.presence.start()
             self._display_task = asyncio.create_task(self._display_name_loop(), name="hal-display-name")
