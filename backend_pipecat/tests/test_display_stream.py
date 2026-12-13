@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from hal.audio_level import AudioLevels, pcm_level
+from hal.display_serial import LineSplitter, find_port, parse_heartbeat
 from hal.display_stream import DisplayStream
 from hal.state import HALState
 from hal.vision.gaze import gaze_target, pick_face
@@ -111,3 +112,27 @@ def test_stream_sends_gaze_on_change_and_empty_when_lost() -> None:
     assert stream.messages(now=100.04) == [{"g": [0.31, -0.1]}]
     assert stream.messages(now=100.08) == []
     assert stream.messages(now=103.0)[-1] == {"g": []}
+
+
+def test_serial_lines_are_reassembled_across_chunks() -> None:
+    splitter = LineSplitter()
+    assert splitter.feed(b'{"hal_dis') == []
+    assert splitter.feed(b'play":1200}\r\nE (12) wifi: noise\n{"hal') == ['{"hal_display":1200}', "E (12) wifi: noise"]
+    assert splitter.feed(b'_display":2200}\n') == ['{"hal_display":2200}']
+    assert splitter.feed(b"x" * 5000) == []  # runaway line is dropped, not kept forever
+    assert splitter.feed(b'{"hal_display":3200}\n') == ['{"hal_display":3200}']
+
+
+def test_heartbeat_is_told_apart_from_log_output() -> None:
+    assert parse_heartbeat('{"hal_display":1200}') == 1200
+    assert parse_heartbeat("E (568393) task_wdt: task not found") is None
+    assert parse_heartbeat('{"hal_display":"soon"}') is None
+    assert parse_heartbeat('{"state":"idle"}') is None
+
+
+def test_serial_port_setting(tmp_path) -> None:
+    device = tmp_path / "ttyACM0"
+    device.touch()
+    assert find_port("off") is None
+    assert find_port(str(device)) == str(device)
+    assert find_port(str(tmp_path / "missing")) is None

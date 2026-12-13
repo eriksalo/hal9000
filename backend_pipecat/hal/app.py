@@ -26,6 +26,7 @@ from hal.state import HALState
 from hal.vision.camera import Camera
 from hal.vision.faces import UNKNOWN, FaceRecognizer
 from hal.vision.gaze import gaze_target
+from hal.display_serial import DisplaySerialLink
 from hal.vision.presence import PresenceMonitor
 from hal.vision.tracker import PresenceEvent
 from hal.wake import WakeWordListener, choose_wake_person
@@ -79,6 +80,9 @@ class AppContext:
         self.current_profile: ServiceProfile | None = None
         self._display_name_until = 0.0
         self._display_task: asyncio.Task | None = None
+        self.display_serial = DisplaySerialLink(
+            self.state, config.server.display_serial_port, on_seen=lambda: self.note_esp32("usb")
+        )
 
     # ---- lifecycle -------------------------------------------------------------
 
@@ -95,6 +99,7 @@ class AppContext:
             except Exception as exc:
                 logger.error(f"Wake word unavailable ({exc}); HAL will greet on arrival instead")
                 self.wake = None
+        await self.display_serial.start()
         logger.info("HAL application context started")
 
     async def stop(self) -> None:
@@ -106,6 +111,7 @@ class AppContext:
                 pass
         if self.wake:
             await self.wake.stop()
+        await self.display_serial.stop()
         if self._display_task:
             self._display_task.cancel()
             try:

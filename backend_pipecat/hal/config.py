@@ -173,6 +173,8 @@ class ServerConfig:
     status_port: int = 5000
     webrtc_port: int = 7860
     host: str = "0.0.0.0"
+    # USB serial link to the eye display: "auto" (find it), "off", or a device path.
+    display_serial_port: str = "auto"
 
 
 @dataclass(frozen=True)
@@ -304,6 +306,7 @@ def load_config(dotenv_path: Path | None = None) -> HALConfig:
             status_port=_env_int("STATUS_PORT", 5000),
             webrtc_port=_env_int("WEBRTC_PORT", 7860),
             host=_env("SERVER_HOST", "0.0.0.0"),
+            display_serial_port=_env("DISPLAY_SERIAL_PORT", "auto"),
         ),
         wake=WakeConfig(
             enabled=_env_bool("WAKE_ENABLED", True),

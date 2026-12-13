@@ -7,6 +7,7 @@
  * - State-based color shifts (idle, listening, speaking)
  * - Live WebSocket stream from the Pi: instant state changes, and an eye that
  *   pulses with HAL's actual voice and stirs when it hears you (HTTP poll fallback)
+ * - The same stream over USB serial when plugged into the Pi (preferred: ~1 ms, no WiFi)
  * - Over-the-air firmware updates (ArduinoOTA, password in secrets.h)
  * - Looks at people: face position from the Pi drives a two-layer parallax gaze
  * - No WiFi? Opens a "hal9000" hotspot and shows a QR code for phone setup
@@ -23,6 +24,7 @@
 #include <lvgl.h>
 #include <TJpg_Decoder.h>
 #include <WebSocketsClient.h>
+#include <esp_task_wdt.h>
 #include "lvgl_v8_port.h"
 #include "secrets.h"
 #include "wifi_setup.h"
@@ -192,6 +194,12 @@ static bool ws_started = false;
 static volatile bool ws_connected = false;
 static volatile float lvl_voice_tgt = 0.0f;     // HAL's voice loudness 0..1 (as it plays)
 static volatile float lvl_mic_tgt = 0.0f;       // mic loudness 0..1
+// The same stream also arrives over USB serial when the display is plugged into
+// the Pi. It is preferred while it is alive (a message within the last 3 s);
+// the WebSocket stays connected as the fallback and is ignored meanwhile.
+static volatile unsigned long usb_rx_at = 0;    // millis() of the last valid USB message, 0 = never
+static inline bool usb_live(void)    { return usb_rx_at != 0 && millis() - usb_rx_at < 3000; }
+static inline bool stream_live(void) { return ws_connected || usb_live(); }
 // Render-side, eased copies (fast attack, slower release) + "how much is HAL speaking".
 static float lvl_voice = 0.0f, lvl_mic = 0.0f, speak_w = 0.0f;
 
@@ -238,6 +246,8 @@ void show_eye_mode(void);
 void show_face_mode(void);
 static void net_task(void *arg);
 static void on_ws_event(WStype_t type, uint8_t *payload, size_t length);
+static bool handle_stream_message(const char *payload, size_t length);
+static void usb_link_poll(void);
 bool tft_output(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t* bitmap);
 
 // JPEG decoder callback - draws to LVGL canvas
@@ -260,6 +270,7 @@ bool tft_output(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t* bitmap) 
 void setup()
 {
     Serial.begin(115200);
+    Serial.setTxTimeoutMs(0);            // never block on logging when nobody reads the USB port
     delay(2000);
     Serial.println("\n\n========================================");
     Serial.println("HAL 9000 Display Starting...");
@@ -385,9 +396,14 @@ void setup()
     // All network work runs on core 0. The eye render (LVGL task, core 1, higher
     // priority than loop()) leaves loop() only a few percent of its core, which
     // made the stream laggy and the OTA password check (PBKDF2) take ~90 s - far
-    // past the uploader's 10 s limit. That check can hold core 0 for seconds, so
-    // its idle-task watchdog is off.
-    disableCore0WDT();
+    // past the uploader's 10 s limit. An upload can keep core 0 busy for a long
+    // time, so the watchdog stops checking the idle tasks. (Reconfigure, not
+    // disableCore0WDT(): that leaves the idle hook behind, logging an error every tick.)
+    esp_task_wdt_config_t wdt_config = {};
+    wdt_config.timeout_ms = 5000;
+    wdt_config.idle_core_mask = 0;
+    wdt_config.trigger_panic = true;
+    esp_task_wdt_reconfigure(&wdt_config);
     xTaskCreatePinnedToCore(net_task, "hal-net", 12288, NULL, 1, NULL, 0);
 
     Serial.println("Setup complete!");
@@ -407,6 +423,8 @@ static void net_task(void *arg)
         if (ota_started) ArduinoOTA.handle();
         if (ota_in_progress) { delay(1); continue; }   // nothing else while flashing
 
+        usb_link_poll();
+
         // Off WiFi for minutes (router gone, password changed): restart into the
         // boot flow, which retries and then offers phone setup.
         if (WiFi.status() == WL_CONNECTED) {
@@ -423,7 +441,7 @@ static void net_task(void *arg)
         if (ws_started) ws.loop();
 
         // Fallback: poll the display state every second while the stream is down.
-        if (!ws_connected && now - last_display_check >= 1000) {
+        if (!stream_live() && now - last_display_check >= 1000) {
             last_display_check = now;
             check_display_state();
         }
@@ -669,8 +687,9 @@ void update_hal_eye(lv_timer_t *timer)
 
     // --- Live audio: the eye is driven by the real sound ----------------------
     // Fast attack / slower release so syllables punch and decay like a VU lamp.
-    float vt = ws_connected ? lvl_voice_tgt : 0.0f;
-    float mt = ws_connected ? lvl_mic_tgt : 0.0f;
+    const bool live = stream_live();
+    float vt = live ? lvl_voice_tgt : 0.0f;
+    float mt = live ? lvl_mic_tgt : 0.0f;
     lvl_voice += (vt - lvl_voice) * ((vt > lvl_voice) ? 0.55f : 0.22f);
     lvl_mic   += (mt - lvl_mic)   * ((mt > lvl_mic)   ? 0.45f : 0.15f);
     speak_w += (((eye_state == EYE_SPEAKING) ? 1.0f : 0.0f) - speak_w) * 0.12f;
@@ -678,14 +697,14 @@ void update_hal_eye(lv_timer_t *timer)
     float voice_gate = 1.0f - fminf(1.0f, lvl_voice * 3.0f);
     float mic_eff = lvl_mic * (1.0f - speak_w) * voice_gate;
 
-    if (ws_connected) {
+    if (live) {
         // Speaking: rest a little dim between words, swell with each syllable.
         // Listening: a slight lift as your voice arrives.
         bright *= 1.0f - 0.26f * speak_w + 0.50f * lvl_voice + 0.10f * mic_eff;
     }
 
     // Synthetic speech jitter: only when there is no live audio to follow.
-    if (c->jitter > 0.01f && !ws_connected) {
+    if (c->jitter > 0.01f && !live) {
         float env = 0.5f + 0.5f * sinf(ms * 0.019f);
         env *= 0.6f + 0.4f * (0.5f + 0.5f * sinf(ms * 0.043f + 1.0f));
         bright = bright * (1.0f - c->jitter) + (0.72f + 0.6f * env) * c->jitter;
@@ -970,6 +989,76 @@ void apply_display_state(JsonDocument &doc)
     show_status(want);
 }
 
+// One message from the backend stream (WebSocket or USB serial). Returns whether
+// it was a message we understand.
+static bool handle_stream_message(const char *payload, size_t length)
+{
+    JsonDocument doc;
+    if (deserializeJson(doc, payload, length)) return false;
+    bool known = false;
+    if (doc["v"].is<float>()) {
+        known = true;                 // {"v": voice, "m": mic} loudness, 0..1
+        lvl_voice_tgt = constrain(doc["v"].as<float>(), 0.0f, 1.0f);
+        lvl_mic_tgt   = constrain(doc["m"] | 0.0f, 0.0f, 1.0f);
+    }
+    if (doc["g"].is<JsonArray>()) {             // {"g": [x, y]} look here; {"g": []} nobody in view
+        known = true;
+        JsonArray g = doc["g"].as<JsonArray>();
+        if (g.size() == 2) {
+            gaze_live_x = constrain(g[0] | 0.0f, -1.0f, 1.0f);
+            gaze_live_y = constrain(g[1] | 0.0f, -1.0f, 1.0f);
+            gaze_live_at = millis() | 1;        // never 0, which means "no face"
+        } else {
+            gaze_live_at = 0;
+        }
+    }
+    if (doc["state"].is<const char*>()) {
+        known = true;
+        apply_display_state(doc);
+    }
+    return known;
+}
+
+// USB serial link: newline-delimited JSON from the Pi, a heartbeat back so the Pi
+// knows we are listening (and notices a reboot, when the uptime goes backwards).
+static void usb_link_poll(void)
+{
+    static char line[256];
+    static size_t used = 0;
+    static unsigned long last_heartbeat = 0;
+    static bool was_live = false;
+
+    while (Serial.available() > 0) {
+        int ch = Serial.read();
+        if (ch < 0) break;
+        if (ch == '\n') {
+            if (used > 1 && line[0] == '{' && handle_stream_message(line, used)) usb_rx_at = millis() | 1;
+            used = 0;
+        } else if (used < sizeof(line) - 1) {
+            line[used++] = (char)ch;
+        } else {
+            used = 0;                               // overlong line: drop it
+        }
+    }
+
+    bool is_live = usb_live();
+    if (is_live != was_live) {
+        was_live = is_live;
+        Serial.println(is_live ? "USB link up" : "USB link lost");
+        if (!is_live && !ws_connected) {            // nothing feeding us any more
+            lvl_voice_tgt = 0.0f;
+            lvl_mic_tgt = 0.0f;
+            gaze_live_at = 0;
+        }
+    }
+
+    unsigned long now = millis();
+    if (now - last_heartbeat >= 1000) {
+        last_heartbeat = now;
+        Serial.printf("{\"hal_display\":%lu}\n", now);
+    }
+}
+
 // WebSocket events from the backend stream.
 static void on_ws_event(WStype_t type, uint8_t *payload, size_t length)
 {
@@ -981,30 +1070,15 @@ static void on_ws_event(WStype_t type, uint8_t *payload, size_t length)
     case WStype_DISCONNECTED:
         if (ws_connected) Serial.println("Stream lost; falling back to polling");
         ws_connected = false;
-        lvl_voice_tgt = 0.0f;
-        lvl_mic_tgt = 0.0f;
-        gaze_live_at = 0;
-        break;
-    case WStype_TEXT: {
-        JsonDocument doc;
-        if (deserializeJson(doc, (const char *)payload, length)) break;
-        if (doc["v"].is<float>()) {                 // {"v": voice, "m": mic} loudness, 0..1
-            lvl_voice_tgt = constrain(doc["v"].as<float>(), 0.0f, 1.0f);
-            lvl_mic_tgt   = constrain(doc["m"] | 0.0f, 0.0f, 1.0f);
+        if (!usb_live()) {
+            lvl_voice_tgt = 0.0f;
+            lvl_mic_tgt = 0.0f;
+            gaze_live_at = 0;
         }
-        if (doc["g"].is<JsonArray>()) {             // {"g": [x, y]} look here; {"g": []} nobody in view
-            JsonArray g = doc["g"].as<JsonArray>();
-            if (g.size() == 2) {
-                gaze_live_x = constrain(g[0] | 0.0f, -1.0f, 1.0f);
-                gaze_live_y = constrain(g[1] | 0.0f, -1.0f, 1.0f);
-                gaze_live_at = millis() | 1;        // never 0, which means "no face"
-            } else {
-                gaze_live_at = 0;
-            }
-        }
-        if (doc["state"].is<const char*>()) apply_display_state(doc);
         break;
-    }
+    case WStype_TEXT:
+        if (!usb_live()) handle_stream_message((const char *)payload, length);   // USB has priority
+        break;
     default:
         break;
     }
