@@ -32,7 +32,7 @@ HAL Controller (Autonomous)
 Hardware I/O
     ├─ CMTECK USB Microphone
     ├─ USB Speakers (plughw:3,0)
-    └─ Pi Camera Module 3
+    └─ Pi Camera Module v1 (ov5647)
     ↓
 ESP32-S3 Round Display (480x480)
     └─ HAL Eye Animation (LVGL)
@@ -175,7 +175,7 @@ curl -L -o hal.onnx.json "https://huggingface.co/campwill/HAL-9000-Piper-TTS/res
 - JSON-based known faces database
 
 **vision_service.py** - Camera abstraction
-- Supports Picamera2 (Pi Camera Module 3) and OpenCV (USB webcams)
+- Supports Picamera2 (Pi Camera Module v1 / ov5647) and OpenCV (USB webcams)
 - Lazy initialization, background capture thread
 - Frame resizing and JPEG encoding for streaming
 
@@ -251,7 +251,7 @@ aplay -D plughw:3,0 test.wav
 
 ### Camera
 
-**Pi Camera Module 3**: 1280x720 @ 15 FPS (configurable in .env)
+**Pi Camera Module v1 (ov5647)**: 1280x720 @ 15 FPS (configurable in .env)
 **USB Webcam Fallback**: Uses OpenCV (set CAMERA_TYPE=opencv in .env)
 
 ```bash
