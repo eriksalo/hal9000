@@ -85,6 +85,8 @@ def open_port(path: str) -> int:
         attrs[1] = 0  # oflag: raw output
         attrs[2] = (attrs[2] | termios.CLOCAL | termios.CREAD) & ~termios.HUPCL
         attrs[3] = 0  # lflag: no echo, no canonical mode
+        attrs[6][termios.VMIN] = 0  # reads return at once with whatever is there
+        attrs[6][termios.VTIME] = 0
         termios.tcsetattr(fd, termios.TCSANOW, attrs)
     except Exception:
         os.close(fd)
@@ -133,9 +135,7 @@ class DisplaySerialLink:
         try:
             while True:
                 try:
-                    data = os.read(fd, 4096)
-                    if not data:
-                        raise OSError("serial port hung up")
+                    data = os.read(fd, 4096)  # empty = nothing waiting; a real unplug raises OSError
                 except BlockingIOError:
                     data = b""
                 for line in splitter.feed(data):
