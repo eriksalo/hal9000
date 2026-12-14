@@ -107,7 +107,7 @@ class AudioConfig:
     # Volume HAL boots at, so a reboot can't leave it at 100% (which overwhelms
     # the XVF3800 AEC and brings the echo back). AUDIO_STARTUP_VOLUME=off keeps
     # whatever the mixer is already at.
-    startup_volume: int | None = 70
+    startup_volume: int | None = 60
 
 
 @dataclass(frozen=True)
@@ -221,7 +221,7 @@ def _startup_volume() -> int | None:
     raw = _env("AUDIO_STARTUP_VOLUME")
     if raw.lower() in {"off", "none", "-1"}:
         return None
-    return int(raw) if raw else 70
+    return int(raw) if raw else 60
 
 
 def load_config(dotenv_path: Path | None = None) -> HALConfig:
