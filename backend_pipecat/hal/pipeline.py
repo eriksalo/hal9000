@@ -19,7 +19,7 @@ from typing import Literal
 import aiohttp
 import anthropic
 from loguru import logger
-from pipecat.frames.frames import EndFrame, LLMMessagesAppendFrame, TTSSpeakFrame
+from pipecat.frames.frames import EndFrame, LLMMessagesAppendFrame, OutputAudioRawFrame, TTSSpeakFrame
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineTask
@@ -45,6 +45,7 @@ from hal.prompts import (
 )
 from hal.services.llm import build_claude, build_offline_llm
 from hal.services.audio_gain import InputGainProcessor
+from hal.services.clips import available_clips, load_clip_pcm
 from hal.services.echo_mute import EchoMuteProcessor
 from hal.services.level_tap import MicLevelTap, VoiceLevelTap
 from hal.services.stt import build_stt, build_user_turn_strategies, build_vad, stt_provides_turn_detection
@@ -242,6 +243,8 @@ class HALSession:
             state=deps.state,
             timezone=cfg.timezone,
             on_end_requested=self._on_end_requested,
+            on_play_clip=self._play_clip,
+            clip_names=available_clips(cfg.clips_dir),
             on_person_identified=self._on_person_identified if (self.is_unknown and deps.identify_person) else None,
         )
 
@@ -406,6 +409,27 @@ class HALSession:
                 self.deps.state.set_emotion(None)
         except Exception as exc:  # never let tagging disturb the conversation
             logger.warning(f"emotion tag failed: {exc}")
+
+    async def _play_clip(self, name: str) -> None:
+        """Play one of HAL's film clips (assets/clips/<name>.wav) as bot audio.
+
+        Queued as OutputAudioRawFrames so the output transport brackets them with
+        bot-speaking frames and ECHO_MUTE drops the mic while the clip plays.
+        """
+        if not self.task:
+            return
+        clip = (self.config.clips_dir / f"{name}.wav") if name else None
+        rate = self.config.audio.output_sample_rate
+        pcm = load_clip_pcm(clip, rate) if clip else None
+        if not pcm:
+            logger.warning(f"HAL clip '{name}' not found at {clip}")
+            return
+        logger.info(f"Playing HAL clip '{name}'")
+        chunk = max(2, (rate * 2 // 50) & ~1)  # ~20ms of mono 16-bit, even byte count
+        for i in range(0, len(pcm), chunk):
+            await self.task.queue_frame(
+                OutputAudioRawFrame(audio=pcm[i : i + chunk], sample_rate=rate, num_channels=1)
+            )
 
     async def _on_end_requested(self, reason: str) -> None:
         # HAL will speak its goodbye in the same turn; the EndFrame goes out when that turn stops.

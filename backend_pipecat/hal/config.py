@@ -196,6 +196,9 @@ class HALConfig:
     default_person: str = "Dave"
     timezone: str = "America/Denver"
     log_level: str = "INFO"
+    # Directory of HAL film clips (*.wav) HAL can play via the play_hal_clip tool,
+    # e.g. 'sorrydave' for "open the pod bay doors". Gitignored; deployed to the Pi.
+    clips_dir: Path = PROJECT_ROOT / "assets" / "clips"
 
     def validate(self) -> list[str]:
         """Return human-readable problems; empty list means the config is usable."""
@@ -334,6 +337,7 @@ def load_config(dotenv_path: Path | None = None) -> HALConfig:
         default_person=_env("PERSON_NAME", "Dave"),
         timezone=_env("TIMEZONE", "America/Denver"),
         log_level=_env("LOG_LEVEL", "INFO"),
+        clips_dir=_env_path("CLIPS_DIR", PROJECT_ROOT / "assets" / "clips"),
     )
 
     for problem in config.validate():

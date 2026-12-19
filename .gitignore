@@ -1,3 +1,6 @@
+# HAL film soundbites — copyrighted; deployed to the Pi, never committed
+assets/clips/
+
 # Python
 __pycache__/
 *.py[cod]

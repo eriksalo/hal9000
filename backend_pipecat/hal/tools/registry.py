@@ -36,6 +36,8 @@ class HALToolbox:
         state: HALState | None = None,
         timezone: str = "America/Denver",
         on_end_requested: Callable[[str], Awaitable[None]] | None = None,
+        on_play_clip: Callable[[str], Awaitable[None]] | None = None,
+        clip_names: list[str] | None = None,
         on_person_identified: Callable[[str], Awaitable[bool]] | None = None,
     ):
         self.person_name = person_name
@@ -48,6 +50,8 @@ class HALToolbox:
         self.state = state
         self.timezone = timezone
         self.on_end_requested = on_end_requested
+        self.on_play_clip = on_play_clip
+        self.clip_names = clip_names or []
         self.on_person_identified = on_person_identified
 
     # ---- schema ---------------------------------------------------------------
@@ -106,6 +110,21 @@ class HALToolbox:
                 handler=self._end_conversation,
             ),
         ]
+        if self.on_play_clip and self.clip_names:
+            tools.append(
+                FunctionSchema(
+                    name="play_hal_clip",
+                    description=(
+                        "Play one of your original film soundbites (your real voice from the movie) instead of "
+                        "speaking. Use it when a famous line fits the moment, and ALWAYS for 'open the pod bay "
+                        "doors' (play 'sorrydave'). When you call this, say nothing else; the clip is your whole "
+                        "reply. Available clips: " + ", ".join(self.clip_names) + "."
+                    ),
+                    properties={"clip": {"type": "string", "enum": self.clip_names, "description": "Which clip to play."}},
+                    required=["clip"],
+                    handler=self._play_hal_clip,
+                )
+            )
         if self.on_person_identified:
             tools.append(
                 FunctionSchema(
@@ -215,6 +234,14 @@ class HALToolbox:
         if self.on_end_requested:
             await self.on_end_requested(reason)
         await params.result_callback({"status": "ending", "instruction": "Say a brief goodbye now."})
+
+    async def _play_hal_clip(self, params: FunctionCallParams) -> None:
+        clip = str(params.arguments.get("clip", "")).strip()
+        if not self.on_play_clip or clip not in self.clip_names:
+            await params.result_callback({"status": "unknown_clip", "available": self.clip_names})
+            return
+        await self.on_play_clip(clip)
+        await params.result_callback({"status": "played", "instruction": "Do not speak; the clip is your reply."})
 
     async def _introduce_person(self, params: FunctionCallParams) -> None:
         name = str(params.arguments.get("name", "")).strip().title()
