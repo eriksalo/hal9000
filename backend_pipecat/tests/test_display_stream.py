@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from hal.audio_level import AudioLevels, pcm_level
-from hal.display_serial import LineSplitter, find_port, parse_heartbeat
+from hal.display_serial import LineSplitter, find_port, parse_heartbeat, parse_heartbeat_payload
 from hal.display_stream import DisplayStream
 from hal.state import HALState
 from hal.vision.gaze import gaze_target, pick_face
@@ -46,7 +46,7 @@ def test_levels_expire_when_audio_stops() -> None:
 def test_stream_sends_display_on_connect_then_only_on_change() -> None:
     state = HALState()
     stream = DisplayStream(state, keepalive_secs=2.0)
-    assert stream.messages(now=100.0) == [state.display_payload()]
+    assert stream.messages(now=100.0) == [state.display_payload(), {"dbg": {}}]  # clears stale overrides
     assert stream.messages(now=100.04) == []
     state.set_mode("speaking")
     (message,) = stream.messages(now=100.08)
@@ -136,3 +136,32 @@ def test_serial_port_setting(tmp_path) -> None:
     assert find_port("off") is None
     assert find_port(str(device)) == str(device)
     assert find_port(str(tmp_path / "missing")) is None
+
+
+def test_stream_sends_debug_overrides_on_change_and_with_keepalives() -> None:
+    state = HALState()
+    stream = DisplayStream(state, keepalive_secs=2.0)
+    stream.messages(now=100.0)
+    state.eye_debug = {"pattern": "bars"}
+    assert stream.messages(now=100.04) == [{"dbg": {"pattern": "bars"}}]
+    assert stream.messages(now=100.08) == []
+    assert stream.messages(now=102.1) == [state.display_payload(), {"dbg": {"pattern": "bars"}}]
+    state.eye_debug = {}
+    assert stream.messages(now=102.2) == [{"dbg": {}}]
+    assert stream.messages(now=104.2) == [state.display_payload()]  # nothing to repeat once normal
+
+
+def test_stream_sends_each_action_once_and_not_an_old_one_on_connect() -> None:
+    state = HALState()
+    state.fire_eye_action("blink")
+    stream = DisplayStream(state)
+    assert {"act": "blink"} not in stream.messages(now=100.0)
+    state.fire_eye_action("focus")
+    assert stream.messages(now=100.04) == [{"act": "focus"}]
+    assert stream.messages(now=100.08) == []
+
+
+def test_heartbeat_carries_render_stats() -> None:
+    beat = parse_heartbeat_payload('{"hal_display":5000,"fps":30,"paint_us":21000,"blinks":3,"flicks":9,"dbg":0,"link":"usb"}')
+    assert beat == {"hal_display": 5000, "fps": 30, "paint_us": 21000, "blinks": 3, "flicks": 9, "dbg": 0, "link": "usb"}
+    assert parse_heartbeat('{"hal_display":5000,"fps":30}') == 5000

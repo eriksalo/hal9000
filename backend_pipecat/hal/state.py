@@ -41,6 +41,12 @@ class HALState:
     gaze: tuple[float, float] | None = None
     gaze_at: float = 0.0
     gaze_hold_secs: float = 2.5
+    # Dashboard debug overrides for the eye (see hal/eye_debug.py); {} = normal.
+    eye_debug: dict = field(default_factory=dict)
+    # Last one-shot eye action as (sequence, name); each stream sends a new one once.
+    eye_action: tuple[int, str] = (0, "")
+    # Render stats from the display's USB heartbeat (fps, paint_us, blinks, ...).
+    eye_stats: dict = field(default_factory=dict)
 
     def set_mode(self, mode: HALMode) -> None:
         self.mode = mode
@@ -56,6 +62,9 @@ class HALState:
         if gaze is not None:
             self.gaze = gaze
             self.gaze_at = time.monotonic() if now is None else now
+
+    def fire_eye_action(self, name: str) -> None:
+        self.eye_action = (self.eye_action[0] + 1, name)
 
     def current_gaze(self, now: float | None = None) -> tuple[float, float] | None:
         now = time.monotonic() if now is None else now

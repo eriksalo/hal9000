@@ -48,14 +48,22 @@ class LineSplitter:
         return [line.decode("utf-8", "replace").strip() for line in lines]
 
 
-def parse_heartbeat(line: str) -> int | None:
-    """Uptime in ms from a display heartbeat line, or ``None`` for anything else (logs)."""
+def parse_heartbeat_payload(line: str) -> dict | None:
+    """A display heartbeat as a dict (uptime plus render stats), or ``None`` for logs."""
     if not line.startswith('{"' + HEARTBEAT_KEY + '"'):
         return None
     try:
-        return int(json.loads(line)[HEARTBEAT_KEY])
+        payload = json.loads(line)
+        payload[HEARTBEAT_KEY] = int(payload[HEARTBEAT_KEY])
     except (ValueError, TypeError, KeyError):
         return None
+    return payload
+
+
+def parse_heartbeat(line: str) -> int | None:
+    """Uptime in ms from a display heartbeat line, or ``None`` for anything else (logs)."""
+    payload = parse_heartbeat_payload(line)
+    return payload[HEARTBEAT_KEY] if payload else None
 
 
 def find_port(setting: str) -> str | None:
@@ -139,9 +147,11 @@ class DisplaySerialLink:
                 except BlockingIOError:
                     data = b""
                 for line in splitter.feed(data):
-                    uptime = parse_heartbeat(line)
-                    if uptime is None:
+                    beat = parse_heartbeat_payload(line)
+                    if beat is None:
                         continue
+                    uptime = beat.pop(HEARTBEAT_KEY)
+                    self.state.eye_stats = {**beat, "uptime_s": uptime // 1000, "at": time.time()}
                     if last_uptime is None:
                         logger.info("Eye display is talking over USB")
                     elif uptime < last_uptime:  # it rebooted and has forgotten everything

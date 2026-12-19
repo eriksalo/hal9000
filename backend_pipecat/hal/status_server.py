@@ -12,6 +12,9 @@ Endpoints (compatible with the firmware in ``esp32_display/``):
     POST /api/hal/speak  {"text": ...}  -> HAL says the text (if a session is active)
     POST /api/hal/volume {"level": 0-100}-> set speaker output volume
     POST /api/hal/gaze   {"x": -1..1, "y": -1..1} -> point the eye by hand (held ~2.5 s; for tuning)
+    GET  /api/hal/eye                   -> eye debug overrides, render stats, option lists
+    POST /api/hal/eye    {...}          -> replace the eye debug overrides (hal/eye_debug.py); {} = normal
+    POST /api/hal/eye/action {"name": "blink"|"focus"|"accent"} -> one-shot on the eye
     POST /api/hal/register {"name": ...}-> register the last unknown face under a name
     POST /api/hal/start  {"name": ...}  -> start a conversation manually
     POST /api/hal/end                   -> end the active conversation
@@ -29,6 +32,7 @@ from aiohttp import web
 from loguru import logger
 
 from hal.display_stream import TICK_SECS, DisplayStream
+from hal.eye_debug import ACTIONS, EyeDebugError, options, sanitize_eye_debug
 from hal.vision.camera import red_filter
 
 if TYPE_CHECKING:
@@ -105,6 +109,24 @@ DASHBOARD_HTML = r"""<!doctype html>
   .btn-del { background:#1c1010; border:1px solid #633; color:#e88; padding:5px 12px; border-radius:6px; cursor:pointer; }
   .btn-del:hover { background:#3a1414; border-color:var(--red); color:#fff; }
   .empty { color:var(--dim); font-size:13px; padding:6px 2px; }
+  .eyedbg-panel { grid-column:1 / -1; }
+  .eyedbg { display:grid; grid-template-columns:1fr 1fr 190px; gap:16px; margin-top:8px; }
+  @media (max-width:720px){ .eyedbg{ grid-template-columns:1fr; } }
+  .eyedbg label { display:flex; align-items:center; gap:8px; font-size:13px; margin:5px 0; }
+  .eyedbg label > span:first-child { min-width:74px; color:var(--dim); }
+  .eyedbg select { background:#0c0c0c; border:1px solid #333; color:#eee; padding:6px; border-radius:6px; font-family:inherit; flex:1; }
+  .eyedbg input[type=range] { flex:1; }
+  .fx { display:grid; grid-template-columns:1fr 1fr 1fr; gap:2px 10px; }
+  .fx label { margin:2px 0; } .fx label > span:first-child { min-width:0; }
+  .val { min-width:40px; text-align:right; color:#fff; font-size:12px; }
+  #gazepad { width:170px; height:170px; border-radius:50%; background:radial-gradient(circle,#2a0505,#080808 70%);
+             border:1px solid #333; position:relative; cursor:crosshair; touch-action:none; }
+  #gazepad .dot { position:absolute; width:14px; height:14px; margin:-7px 0 0 -7px; border-radius:50%;
+                  background:var(--red); box-shadow:0 0 10px var(--red); left:50%; top:50%; }
+  #gazepad.off .dot { background:#444; box-shadow:none; }
+  .stats { font-size:12px; color:var(--dim); margin-top:10px; line-height:1.6; }
+  .stats b { color:#fff; font-weight:normal; }
+  .dbg-on { color:var(--amber); border-color:#863; }
 </style>
 </head>
 <body>
@@ -163,6 +185,40 @@ DASHBOARD_HTML = r"""<!doctype html>
       <button onclick="loadPeople()">Refresh</button>
     </div>
     <div class="people" id="people"><div class="empty">loading&hellip;</div></div>
+  </div>
+
+  <div class="panel eyedbg-panel">
+    <div class="people-head">
+      <h2 style="margin:0">Eye debug <span class="pill" id="dbgflag">normal</span></h2>
+      <div style="display:flex;gap:8px">
+        <button onclick="eyeAct('blink')">Blink</button>
+        <button onclick="eyeAct('focus')">Focus flare</button>
+        <button onclick="eyeAct('accent')">Accent ring</button>
+        <button onclick="eyeReset()" style="border-color:#863">Reset all</button>
+      </div>
+    </div>
+    <div class="eyedbg">
+      <div>
+        <label><span>Graphic</span><select id="d_pattern" onchange="eyeSend()"></select></label>
+        <label><span>State</span><select id="d_state" onchange="eyeSend()"></select></label>
+        <label><span>Emotion</span><select id="d_emotion" onchange="eyeSend()"></select></label>
+        <label><span>Speed</span><input id="d_speed" type="range" min="0" max="4" step="0.05" value="1" oninput="eyeSend()"><span class="val" id="v_speed">1.00&times;</span></label>
+        <label><span>Brightness</span><input id="d_bright" type="range" min="0" max="2" step="0.05" value="1" oninput="eyeSend()"><span class="val" id="v_bright">1.00</span></label>
+        <label><span><input type="checkbox" id="d_lv" onchange="eyeSend()"> Sim audio</span></label>
+        <label><span>Voice</span><input id="d_v" type="range" min="0" max="1" step="0.01" value="0" oninput="eyeSend()"><span class="val" id="v_v">0.00</span></label>
+        <label><span>Mic</span><input id="d_m" type="range" min="0" max="1" step="0.01" value="0" oninput="eyeSend()"><span class="val" id="v_m">0.00</span></label>
+      </div>
+      <div>
+        <div class="tag" style="margin-bottom:4px">Effects (untick to switch off)</div>
+        <div class="fx" id="fx"></div>
+        <div class="stats" id="eyestats">no stats yet (stats come over the USB link)</div>
+      </div>
+      <div>
+        <label><span><input type="checkbox" id="d_gz" onchange="eyeSend()"> Hold gaze</span></label>
+        <div id="gazepad" class="off"><div class="dot" id="gazedot"></div></div>
+        <div class="tag" id="v_gaze" style="margin-top:6px">x 0.00 &nbsp; y 0.00</div>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -251,6 +307,89 @@ async function renPerson(name){
   await post('/api/hal/rename', {old:name, new:t});
 }
 
+// ---- Eye debug ----------------------------------------------------------
+const FX_HELP = { blink:'random blinks', flicker:'brief random dims', breathe:'slow brightness swell',
+  ripple:'lens ripples', glint:'specular highlight', accent:'ring on state change', wander:'idle gaze wander',
+  audio:'live voice/mic', jitter:'synthetic speech flicker', core:'core shimmer', focus:'recognition flare', gaze:'all gaze motion' };
+let eyeGaze=[0,0], eyeTimer=null, eyeReady=false;
+function opt(sel, values, auto){
+  sel.innerHTML=''; if(auto){ const o=document.createElement('option'); o.value=''; o.textContent=auto; sel.appendChild(o); }
+  for(const v of values){ const o=document.createElement('option'); o.value=v; o.textContent=v; sel.appendChild(o); }
+}
+function eyeBody(){
+  const off=[...document.querySelectorAll('#fx input')].filter(c=>!c.checked).map(c=>c.dataset.fx);
+  const b={ pattern:$('d_pattern').value, state:$('d_state').value||null, emotion:$('d_emotion').value||null,
+            speed:parseFloat($('d_speed').value), bright:parseFloat($('d_bright').value), off };
+  if($('d_gz').checked) b.gaze=eyeGaze;
+  if($('d_lv').checked){ b.v=parseFloat($('d_v').value); b.m=parseFloat($('d_m').value); }
+  return b;
+}
+function eyeLabels(){
+  $('v_speed').textContent=parseFloat($('d_speed').value).toFixed(2)+'×';
+  $('v_bright').textContent=parseFloat($('d_bright').value).toFixed(2);
+  $('v_v').textContent=parseFloat($('d_v').value).toFixed(2);
+  $('v_m').textContent=parseFloat($('d_m').value).toFixed(2);
+  $('v_gaze').textContent='x '+eyeGaze[0].toFixed(2)+'   y '+eyeGaze[1].toFixed(2);
+  $('gazepad').classList.toggle('off', !$('d_gz').checked);
+  $('gazedot').style.left=(50+eyeGaze[0]*50)+'%'; $('gazedot').style.top=(50+eyeGaze[1]*50)+'%';
+}
+function eyeSend(){
+  eyeLabels(); if(!eyeReady) return;
+  clearTimeout(eyeTimer);
+  eyeTimer=setTimeout(async()=>{
+    try { const r=await fetch('/api/hal/eye',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(eyeBody())});
+      const d=await r.json(); if(d.error) flash(d.error); else eyeShow(d); }
+    catch(e){ flash('eye debug request failed'); }
+  }, 60);
+}
+function eyeShow(d){
+  const on=d.debug && Object.keys(d.debug).length>0;
+  $('dbgflag').textContent=on?'overridden':'normal'; $('dbgflag').className='pill '+(on?'dbg-on':'');
+  const s=d.stats||{};
+  if(s.fps!=null){
+    const stale = s.age_s!=null && s.age_s>3;
+    $('eyestats').innerHTML = (stale?'<span style="color:var(--red)">stale '+s.age_s+'s</span> · ':'')+
+      'fps <b>'+s.fps+'</b> · paint <b>'+(s.paint_us/1000).toFixed(1)+' ms</b> · link <b>'+s.link+'</b><br>'+
+      'blinks <b>'+s.blinks+'</b> · flickers <b>'+s.flicks+'</b> · uptime <b>'+fmtUp(s.uptime_s)+'</b>'+
+      (s.dbg?' · <span style="color:var(--amber)">display has overrides</span>':'');
+  }
+}
+function fmtUp(t){ if(t==null) return '—'; const h=Math.floor(t/3600), m=Math.floor(t%3600/60); return h? h+'h '+m+'m' : m+'m '+(t%60)+'s'; }
+function eyeApply(dbg){
+  dbg=dbg||{};
+  $('d_pattern').value=dbg.pattern||'eye'; $('d_state').value=dbg.state||''; $('d_emotion').value=dbg.emotion||'';
+  $('d_speed').value=dbg.speed??1; $('d_bright').value=dbg.bright??1;
+  $('d_gz').checked=!!dbg.gaze; if(dbg.gaze) eyeGaze=dbg.gaze;
+  $('d_lv').checked=(dbg.v!=null||dbg.m!=null); $('d_v').value=dbg.v??0; $('d_m').value=dbg.m??0;
+  const off=new Set(dbg.off||[]); document.querySelectorAll('#fx input').forEach(c=>{ c.checked=!off.has(c.dataset.fx); });
+  eyeLabels();
+}
+async function eyeInit(){
+  try {
+    const d=await (await fetch('/api/hal/eye',{cache:'no-store'})).json(); const o=d.options;
+    opt($('d_pattern'), o.patterns); opt($('d_state'), o.states, 'auto (HAL)'); opt($('d_emotion'), o.emotions, 'auto (HAL)');
+    const fx=$('fx'); fx.innerHTML='';
+    for(const f of o.effects){ const l=document.createElement('label'); l.title=FX_HELP[f]||'';
+      l.innerHTML='<span><input type="checkbox" checked data-fx="'+f+'" onchange="eyeSend()"> '+f+'</span>'; fx.appendChild(l); }
+    eyeApply(d.debug); eyeShow(d); eyeReady=true;
+  } catch(e){ $('eyestats').textContent='eye debug unavailable'; }
+}
+async function eyePollStats(){ try { eyeShow(await (await fetch('/api/hal/eye',{cache:'no-store'})).json()); } catch(e){} }
+async function eyeAct(name){ await post('/api/hal/eye/action',{name}); }
+function eyeReset(){ eyeReady=false; eyeGaze=[0,0]; eyeApply({}); eyeReady=true; eyeSend(); }
+(function(){
+  const pad=$('gazepad'); let drag=false;
+  function at(ev){ const r=pad.getBoundingClientRect();
+    let x=(ev.clientX-r.left)/r.width*2-1, y=(ev.clientY-r.top)/r.height*2-1;
+    const n=Math.hypot(x,y); if(n>1){ x/=n; y/=n; }
+    eyeGaze=[Math.round(x*100)/100, Math.round(y*100)/100]; $('d_gz').checked=true; eyeSend(); }
+  pad.addEventListener('pointerdown',e=>{ drag=true; pad.setPointerCapture(e.pointerId); at(e); });
+  pad.addEventListener('pointermove',e=>{ if(drag) at(e); });
+  pad.addEventListener('pointerup',()=>{ drag=false; });
+  pad.addEventListener('dblclick',()=>{ eyeGaze=[0,0]; eyeSend(); });
+})();
+eyeInit(); setInterval(eyePollStats, 1000);
+
 poll(); loadPeople(); setInterval(poll, 1000); setInterval(refreshCam, 1500); setInterval(loadPeople, 5000);
 </script>
 </body>
@@ -276,6 +415,9 @@ def create_status_app(ctx: "AppContext") -> web.Application:
             web.post("/api/hal/speak", _speak),
             web.post("/api/hal/volume", _volume),
             web.post("/api/hal/gaze", _gaze),
+            web.get("/api/hal/eye", _eye_get),
+            web.post("/api/hal/eye", _eye_set),
+            web.post("/api/hal/eye/action", _eye_action),
             web.post("/api/hal/register", _register),
             web.post("/api/hal/start", _start),
             web.post("/api/hal/end", _end),
@@ -432,6 +574,40 @@ async def _gaze(request: web.Request) -> web.Response:
         return web.json_response({"error": "x and y must be numbers in -1..1"}, status=400)
     ctx.state.set_gaze((x, y))
     return web.json_response({"gaze": [x, y]})
+
+
+def _eye_payload(ctx: "AppContext") -> dict:
+    stats = dict(ctx.state.eye_stats)
+    at = stats.pop("at", None)
+    stats["age_s"] = round(time.time() - at, 1) if at else None
+    return {"debug": ctx.state.eye_debug, "stats": stats, "options": options()}
+
+
+async def _eye_get(request: web.Request) -> web.Response:
+    return web.json_response(_eye_payload(request.app["ctx"]))
+
+
+async def _eye_set(request: web.Request) -> web.Response:
+    """Replace the eye's debug overrides with the posted set ({} restores normal)."""
+    ctx: AppContext = request.app["ctx"]
+    try:
+        body = await request.json() if request.can_read_body else {}
+        ctx.state.eye_debug = sanitize_eye_debug(body)
+    except (EyeDebugError, json.JSONDecodeError) as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+    if ctx.state.eye_debug:
+        logger.info(f"Eye debug overrides: {ctx.state.eye_debug}")
+    return web.json_response(_eye_payload(ctx))
+
+
+async def _eye_action(request: web.Request) -> web.Response:
+    ctx: AppContext = request.app["ctx"]
+    body = await request.json() if request.can_read_body else {}
+    name = str(body.get("name", ""))
+    if name not in ACTIONS:
+        return web.json_response({"error": f"name must be one of {', '.join(ACTIONS)}"}, status=400)
+    ctx.state.fire_eye_action(name)
+    return web.json_response({"action": name})
 
 
 async def _register(request: web.Request) -> web.Response:

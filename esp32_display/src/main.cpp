@@ -212,6 +212,48 @@ static float blink_mul = 1.0f;                  // brightness/core multiplier (b
 static float focus_flare = 0.0f;                // additive brightness bump on recognition
 static float focus_constrict = 1.0f;            // core radius multiplier on recognition
 
+// ---- Debug overrides from the :8080 dashboard ---------------------------------
+// {"dbg": {...}} on the stream replaces the whole set ({"dbg": {}} clears it);
+// {"act": "blink"|"focus"|"accent"} fires a one-shot. Written by the network
+// task under the LVGL lock, read by the render (which runs under that lock).
+enum EyePattern { PAT_EYE, PAT_BLACK, PAT_WHITE, PAT_RED, PAT_GREEN, PAT_BLUE,
+                  PAT_BARS, PAT_RAMP, PAT_GRID, PAT_SCROLL };
+// Effects that can be switched off (bit set in dbg_off = effect disabled).
+#define FX_BLINK    (1u << 0)
+#define FX_FLICKER  (1u << 1)    // the occasional brief dim
+#define FX_BREATHE  (1u << 2)
+#define FX_RIPPLE   (1u << 3)
+#define FX_GLINT    (1u << 4)
+#define FX_ACCENT   (1u << 5)    // ring on state/mood change
+#define FX_WANDER   (1u << 6)    // idle gaze wander
+#define FX_AUDIO    (1u << 7)    // live voice/mic reactivity
+#define FX_JITTER   (1u << 8)    // synthetic speech flicker
+#define FX_CORE     (1u << 9)    // core shimmer
+#define FX_FOCUS    (1u << 10)   // recognition flare
+#define FX_GAZE     (1u << 11)   // all gaze motion (eye stays centered)
+static const struct { const char *name; uint32_t bit; } FX_NAMES[] = {
+    {"blink", FX_BLINK}, {"flicker", FX_FLICKER}, {"breathe", FX_BREATHE}, {"ripple", FX_RIPPLE},
+    {"glint", FX_GLINT}, {"accent", FX_ACCENT}, {"wander", FX_WANDER}, {"audio", FX_AUDIO},
+    {"jitter", FX_JITTER}, {"core", FX_CORE}, {"focus", FX_FOCUS}, {"gaze", FX_GAZE},
+};
+static EyePattern dbg_pattern = PAT_EYE;
+static int   dbg_state = -1;                // forced EyeState, -1 = follow HAL
+static int   dbg_emotion = -1;              // forced Emotion, -1 = follow HAL
+static bool  dbg_gaze_fixed = false;
+static float dbg_gx = 0.f, dbg_gy = 0.f;    // -1..1
+static float dbg_speed = 1.0f;              // animation time scale, 0 = frozen
+static float dbg_bright = 1.0f;             // brightness multiplier
+static uint32_t dbg_off = 0;                // FX_* bits switched off
+static bool  dbg_levels = false;            // simulate voice/mic loudness
+static float dbg_v = 0.f, dbg_m = 0.f;
+static volatile bool act_blink = false, act_focus = false, act_accent = false;
+// Render stats, reported in the USB heartbeat once a second.
+static volatile uint32_t st_frames = 0, st_paint_us = 0, st_blinks = 0, st_flicks = 0;
+// Animation clock (ms): real time scaled by dbg_speed. Every animation timer
+// (blink, focus, accent, wander) runs on it, so slow motion slows all of it.
+static volatile unsigned long anim_ms = 1;
+static volatile bool focus_pending = false;  // set by the network task on a new face
+
 // ---- Live stream from the backend (WebSocket /api/hal/ws) -------------------
 // Pushes display state the moment it changes plus voice/mic loudness at ~25 Hz.
 // While it is down the 1 Hz HTTP poll takes over and the eye falls back to its
@@ -526,8 +568,58 @@ static inline uint8_t eye_dist_at(int dx, int dy)
 
 // Paint the eye into LVGL's draw buffer (the panel's back framebuffer) within
 // the clip area. Coordinates are relative to the eye object's top-left corner.
+// Panel test patterns for debugging (solid fills, bars, ramps, a grid, and a
+// scrolling bar that makes tearing and scan-out glitches obvious).
+static void pattern_paint(lv_draw_ctx_t *ctx, const lv_area_t *obj_area)
+{
+    const lv_area_t *clip = ctx->clip_area;
+    const lv_area_t *ba = ctx->buf_area;
+    lv_color_t *buf = (lv_color_t *)ctx->buf;
+    const int stride = lv_area_get_width(ba);
+    const int x0 = obj_area->x1, y0 = obj_area->y1;
+    const lv_color_t bars[8] = {
+        lv_color_make(255, 255, 255), lv_color_make(255, 255, 0), lv_color_make(0, 255, 255),
+        lv_color_make(0, 255, 0), lv_color_make(255, 0, 255), lv_color_make(255, 0, 0),
+        lv_color_make(0, 0, 255), lv_color_make(0, 0, 0),
+    };
+    const int scroll_y = (int)((anim_ms / 8) % EYE_CANVAS_SIZE);     // ~120 px/s
+    for (int sy = clip->y1; sy <= clip->y2; sy++) {
+        const int y = sy - y0;
+        lv_color_t *frow = buf + (size_t)(sy - ba->y1) * stride - ba->x1;
+        for (int sx = clip->x1; sx <= clip->x2; sx++) {
+            const int x = sx - x0;
+            lv_color_t c;
+            switch (dbg_pattern) {
+            case PAT_WHITE: c = lv_color_white(); break;
+            case PAT_RED:   c = lv_color_make(255, 0, 0); break;
+            case PAT_GREEN: c = lv_color_make(0, 255, 0); break;
+            case PAT_BLUE:  c = lv_color_make(0, 0, 255); break;
+            case PAT_BARS:  c = bars[(x * 8) / EYE_CANVAS_SIZE]; break;
+            case PAT_RAMP: {                    // top: grey ramp, bottom: red ramp
+                uint8_t v = (uint8_t)((x * 255) / (EYE_CANVAS_SIZE - 1));
+                c = (y < EYE_CANVAS_SIZE / 2) ? lv_color_make(v, v, v) : lv_color_make(v, 0, 0);
+                break;
+            }
+            case PAT_GRID:
+                c = (x % 40 == 0 || y % 40 == 0 || x == y || x == EYE_CANVAS_SIZE - 1 - y)
+                    ? lv_color_white() : lv_color_black();
+                break;
+            case PAT_SCROLL: {
+                int d = y - scroll_y;
+                if (d < 0) d += EYE_CANVAS_SIZE;
+                c = (d < 24) ? lv_color_white() : (((x / 60) & 1) ? lv_color_make(60, 0, 0) : lv_color_black());
+                break;
+            }
+            default:        c = lv_color_black(); break;
+            }
+            frow[sx] = c;
+        }
+    }
+}
+
 static void eye_paint(lv_draw_ctx_t *ctx, const lv_area_t *obj_area)
 {
+    if (dbg_pattern != PAT_EYE) { pattern_paint(ctx, obj_area); return; }
     const lv_area_t *clip = ctx->clip_area;
     const lv_area_t *ba = ctx->buf_area;
     lv_color_t *buf = (lv_color_t *)ctx->buf;
@@ -620,7 +712,9 @@ static void eye_draw_event(lv_event_t *e)
         }
         const lv_area_t *saved = ctx->clip_area;
         ctx->clip_area = &clip;
+        uint32_t t0 = micros();
         eye_paint(ctx, &obj->coords);
+        st_paint_us = micros() - t0;
         ctx->clip_area = saved;
     }
 }
@@ -735,12 +829,17 @@ static inline float osc(unsigned long t, float rate, float off = 0.0f)
 
 // Drive the eye's physical "life": where it looks (gaze), occasional blinks, and
 // a brief flare when it recognizes someone. Writes the globals the renderer reads.
-static void update_eye_expression(unsigned long now)
+static void update_eye_expression(unsigned long now, EyeState r_state, Emotion r_emotion)
 {
 
     // --- Gaze target by context ---------------------------------------------
     float gaze_ease = 0.10f;
-    if (emotion == EMO_SNARKY) {
+    if (dbg_off & FX_GAZE) {
+        gaze_tgt_x = 0.f; gaze_tgt_y = 0.f;                        // debug: hold still
+    } else if (dbg_gaze_fixed) {                                   // debug: look here
+        gaze_tgt_x = dbg_gx * GAZE_TRACK_PX;
+        gaze_tgt_y = dbg_gy * GAZE_TRACK_PX * 0.75f;
+    } else if (r_emotion == EMO_SNARKY) {
         // Sidelong and unimpressed, with a periodic eye-roll.
         unsigned long dt = now - snark_roll_t0;
         if (dt > 6500) { snark_roll_t0 = now; dt = 0; }
@@ -752,10 +851,12 @@ static void update_eye_expression(unsigned long now)
         gaze_tgt_x = gaze_live_x * GAZE_TRACK_PX;
         gaze_tgt_y = gaze_live_y * GAZE_TRACK_PX * 0.75f;
         gaze_ease = 0.06f;
-    } else if (emotion == EMO_OMINOUS || current_person.length() > 0) {
+    } else if (r_emotion == EMO_OMINOUS || current_person.length() > 0) {
         gaze_tgt_x = 0.f; gaze_tgt_y = 0.f;                        // locked dead-on
-    } else if (emotion == EMO_NONE && eye_state == EYE_IDLE) {
-        if (now >= gaze_next_move) {                               // idle wander
+    } else if (r_emotion == EMO_NONE && r_state == EYE_IDLE) {
+        if (dbg_off & FX_WANDER) {
+            gaze_tgt_x = 0.f; gaze_tgt_y = 0.f;
+        } else if (now >= gaze_next_move) {                        // idle wander
             gaze_tgt_x = (float)random(-14, 15);
             gaze_tgt_y = (float)random(-11, 12);
             gaze_next_move = now + (unsigned long)random(1400, 3800);
@@ -780,7 +881,9 @@ static void update_eye_expression(unsigned long now)
             float v = 1.0f - 4.0f * u * (1.0f - u);   // 1 -> 0 -> 1, min at mid
             blink_mul = 0.12f + 0.88f * v;
         }
-    } else if (now >= blink_next && emotion != EMO_OMINOUS) {
+    } else if (act_blink || (now >= blink_next && r_emotion != EMO_OMINOUS && !(dbg_off & FX_BLINK))) {
+        act_blink = false;
+        st_blinks = st_blinks + 1;
         blink_t0 = now;
         blink_queue = (random(0, 100) < 18) ? 1 : 0; // ~18% double-blink
         blink_next = now + (unsigned long)random(7000, 20000);
@@ -788,6 +891,9 @@ static void update_eye_expression(unsigned long now)
 
     // --- Focus flare when a known face is acquired --------------------------
     focus_flare = 0.0f; focus_constrict = 1.0f;
+    if (act_focus || (focus_pending && !(dbg_off & FX_FOCUS))) focus_t0 = now;
+    act_focus = false;
+    focus_pending = false;
     if (focus_t0) {
         float fd = (float)(now - focus_t0);
         const float FD = 1200.f;
@@ -810,21 +916,42 @@ void update_hal_eye(lv_timer_t *timer)
     // a week in 64 ms steps - every sine-driven motion stuttered and jumped.
     // Phases are accumulated per frame (wrapped to 2*pi) or taken modulo 2*pi in
     // double, so they stay smooth however long the display has been up.
-    const unsigned long now = millis();
+    // The clock runs at dbg_speed x real time (0 = frozen) for debugging.
+    const unsigned long real_now = millis();
     static unsigned long last_frame = 0;
-    float dt = (last_frame == 0) ? 33.0f : (float)(now - last_frame);
-    if (dt > 200.0f) dt = 200.0f;            // after a pause, do not lurch
-    last_frame = now;
+    float real_dt = (last_frame == 0) ? 33.0f : (float)(real_now - last_frame);
+    if (real_dt > 200.0f) real_dt = 200.0f;  // after a pause, do not lurch
+    last_frame = real_now;
+    static float anim_frac = 0.f;
+    float adv = real_dt * dbg_speed + anim_frac;
+    unsigned long step = (unsigned long)adv;
+    anim_frac = adv - (float)step;
+    anim_ms = anim_ms + step;
+    const unsigned long now = anim_ms;
+    const float dt = (float)step;
+    st_frames = st_frames + 1;
+
+    // Effective look: HAL's, unless the dashboard forces one.
+    const EyeState r_state = (dbg_state >= 0) ? (EyeState)dbg_state : eye_state;
+    const Emotion r_emotion = (dbg_emotion >= 0) ? (Emotion)dbg_emotion : emotion;
+    static EyeState last_r_state = EYE_IDLE;
+    static Emotion last_r_emotion = EMO_NONE;
+    if (r_state != last_r_state || r_emotion != last_r_emotion || act_accent) {
+        if (!(dbg_off & FX_ACCENT) || act_accent) eye_accent_t0 = now;   // transition ring
+        last_r_state = r_state;
+        last_r_emotion = r_emotion;
+        act_accent = false;
+    }
 
     // --- Expression overlays: gaze, blink, focus ------------------------------
-    update_eye_expression(now);
+    update_eye_expression(now, r_state, r_emotion);
 
     // --- Target parameters for the active look --------------------------------
     // An active emotion (HAL's attitude) overrides the base state. Fields:
     //   hotR, hotG, coreR, breatheSpeed, breatheAmp,
     //   waveAmp, waveFreq, waveSpeed, waveDir, glowLevel, jitter, glintSpeed
     EyeParams tgt;
-    switch (emotion) {
+    switch (r_emotion) {
     case EMO_SNARKY:   // smug & unimpressed - cool amber, dim, slow lazy glint, tight core
         tgt = {255.f,  92.f, 11.f, 0.0010f, 0.08f, 0.05f, 1.5f, 0.0014f,  1.f, 0.85f, 0.00f, 0.0010f};
         break;
@@ -844,7 +971,7 @@ void update_hal_eye(lv_timer_t *timer)
         tgt = {255.f,  80.f, 22.f, 0.0036f, 0.06f, 0.12f, 2.0f, 0.0082f, -1.f, 1.15f, 0.00f, 0.0022f};
         break;
     default:
-        switch (eye_state) {
+        switch (r_state) {
         case EYE_LISTENING:   // alert, "receiving" - bright red, ripples expand OUTWARD
             tgt = {255.f,  60.f, 15.f, 0.0022f, 0.12f, 0.16f, 2.2f, 0.0060f, -1.f, 1.05f, 0.00f, 0.0014f};
             break;
@@ -886,16 +1013,17 @@ void update_hal_eye(lv_timer_t *timer)
 
     // --- Global brightness envelope ------------------------------------------
     float breathe = 0.5f + 0.5f * sinf(ph_breathe);
-    float bright = (1.0f - c->breatheAmp) + c->breatheAmp * breathe;
+    float bright = (dbg_off & FX_BREATHE) ? 1.0f : (1.0f - c->breatheAmp) + c->breatheAmp * breathe;
 
     // --- Live audio: the eye is driven by the real sound ----------------------
     // Fast attack / slower release so syllables punch and decay like a VU lamp.
-    const bool live = stream_live();
+    bool live = stream_live() && !(dbg_off & FX_AUDIO);
     float vt = live ? lvl_voice_tgt : 0.0f;
     float mt = live ? lvl_mic_tgt : 0.0f;
+    if (dbg_levels) { live = true; vt = dbg_v; mt = dbg_m; }   // simulated loudness
     lvl_voice += (vt - lvl_voice) * ((vt > lvl_voice) ? 0.55f : 0.22f);
     lvl_mic   += (mt - lvl_mic)   * ((mt > lvl_mic)   ? 0.45f : 0.15f);
-    speak_w += (((eye_state == EYE_SPEAKING) ? 1.0f : 0.0f) - speak_w) * 0.12f;
+    speak_w += (((r_state == EYE_SPEAKING) ? 1.0f : 0.0f) - speak_w) * 0.12f;
     // The mic also hears HAL's own voice; only let it move the eye when HAL is quiet.
     float voice_gate = 1.0f - fminf(1.0f, lvl_voice * 3.0f);
     float mic_eff = lvl_mic * (1.0f - speak_w) * voice_gate;
@@ -907,7 +1035,7 @@ void update_hal_eye(lv_timer_t *timer)
     }
 
     // Synthetic speech jitter: only when there is no live audio to follow.
-    if (c->jitter > 0.01f && !live) {
+    if (c->jitter > 0.01f && !live && !(dbg_off & FX_JITTER)) {
         float env = 0.5f + 0.5f * osc(now, 0.019f);
         env *= 0.6f + 0.4f * (0.5f + 0.5f * osc(now, 0.043f, 1.0f));
         bright = bright * (1.0f - c->jitter) + (0.72f + 0.6f * env) * c->jitter;
@@ -915,22 +1043,26 @@ void update_hal_eye(lv_timer_t *timer)
 
     // Occasional brief flicker so HAL never feels static.
     float flick = osc(now, 0.013f) * osc(now, 0.07f);
-    if (flick > 0.93f) bright *= 0.82f;
+    static bool flicking = false;
+    bool flick_on = flick > 0.93f && !(dbg_off & FX_FLICKER);
+    if (flick_on && !flicking) st_flicks = st_flicks + 1;
+    flicking = flick_on;
+    if (flick_on) bright *= 0.82f;
 
     // Blink collapses brightness; focus-lock flares it on recognition.
-    bright = bright * blink_mul + focus_flare;
+    bright = (bright * blink_mul + focus_flare) * dbg_bright;
 
     // Accent ring: a bright band that expands and fades whenever the state changes.
     float acc_age = (float)(now - eye_accent_t0);
     float acc_r = acc_age * 0.42f;                                   // travels outward (px)
-    float acc_amp = (acc_age < 1100.f) ? expf(-acc_age / 320.f) * 0.9f : 0.0f;
+    float acc_amp = (acc_age < 1100.f && eye_accent_t0 != 0) ? expf(-acc_age / 320.f) * 0.9f : 0.0f;
 
     // White-hot core dilates on its own slow rhythm; a blink tightens it to a
     // slit and recognition briefly constricts it.
-    float coreShim = 0.5f + 0.5f * osc(now, 0.006f);
+    float coreShim = (dbg_off & FX_CORE) ? 0.5f : 0.5f + 0.5f * osc(now, 0.006f);
     float coreR = (c->coreR + coreShim * 3.0f) * (0.35f + 0.65f * blink_mul) * focus_constrict;
     coreR *= 1.0f + 0.45f * lvl_voice;                  // the core swells with HAL's voice
-    float waveAmp = c->waveAmp + 0.30f * mic_eff;       // your voice stirs the lens ripples
+    float waveAmp = (dbg_off & FX_RIPPLE) ? 0.0f : c->waveAmp + 0.30f * mic_eff;       // your voice stirs the lens ripples
     float halo = 0.8f * lvl_voice + 1.6f * mic_eff;     // ...and lights a soft ring at the rim
 
     // --- Build the radial color profile (one entry per pixel-radius) ----------
@@ -1014,9 +1146,10 @@ void update_hal_eye(lv_timer_t *timer)
     // hovers near the center like a reflection on glass. It sits on the front of
     // the lens, so it does not follow the gaze (it drifts slightly the other way).
     float ga = ph_glint;
-    float orbitR = (eye_state == EYE_THINKING) ? 125.0f : (EYE_R_HALO * 0.55f);
+    float orbitR = (r_state == EYE_THINKING) ? 125.0f : (EYE_R_HALO * 0.55f);
     eye_gcx = EYE_CANVAS_CENTER + (int)(cosf(ga) * orbitR - gaze_cur_x * 0.25f) - 2;
     eye_gcy = EYE_CANVAS_CENTER + (int)(sinf(ga) * orbitR - gaze_cur_y * 0.25f) - 3;
+    if (dbg_off & FX_GLINT) eye_gcx = eye_gcy = -1000;   // off screen
 
     eye_frame_ready = true;
     lv_obj_invalidate(eye_obj);   // the pixels are written by eye_draw_event()
@@ -1049,8 +1182,7 @@ void apply_display_state(JsonDocument &doc)
         }
         if (ns != eye_state) {
             eye_state_prev = eye_state;
-            eye_state = ns;
-            eye_accent_t0 = millis();   // trigger the transition accent ring
+            eye_state = ns;             // the render rings the accent on the change
         }
         hal_listening = (eye_state == EYE_LISTENING);
         hal_speaking  = (eye_state == EYE_SPEAKING);
@@ -1061,8 +1193,7 @@ void apply_display_state(JsonDocument &doc)
         Emotion ne = emotion_from_str(doc["emotion"].as<String>());
         if (ne != emotion) {
             emotion_prev = emotion;
-            emotion = ne;
-            eye_accent_t0 = millis();   // pulse on mood change too
+            emotion = ne;               // the render rings the accent on the change
         }
     } else {
         emotion = EMO_NONE;
@@ -1071,7 +1202,7 @@ void apply_display_state(JsonDocument &doc)
     // Get person name. A fresh recognition triggers the focus flare.
     if (doc["person"].is<const char*>()) {
         String p = doc["person"].as<String>();
-        if (p.length() > 0 && current_person.length() == 0) focus_t0 = millis();
+        if (p.length() > 0 && current_person.length() == 0) focus_pending = true;
         current_person = p;
     } else {
         current_person = "";
@@ -1102,6 +1233,63 @@ void apply_display_state(JsonDocument &doc)
     show_status(want);
 }
 
+static int eye_state_from_str(const char *s)
+{
+    if (!s) return -1;
+    if (!strcmp(s, "idle"))      return EYE_IDLE;
+    if (!strcmp(s, "listening")) return EYE_LISTENING;
+    if (!strcmp(s, "thinking"))  return EYE_THINKING;
+    if (!strcmp(s, "speaking"))  return EYE_SPEAKING;
+    return -1;
+}
+
+static EyePattern pattern_from_str(const char *s)
+{
+    static const char *const names[] = {"eye", "black", "white", "red", "green", "blue",
+                                        "bars", "ramp", "grid", "scroll"};
+    if (s)
+        for (int i = 0; i < (int)(sizeof(names) / sizeof(names[0])); i++)
+            if (!strcmp(s, names[i])) return (EyePattern)i;
+    return PAT_EYE;
+}
+
+// Replace the debug overrides with {"dbg": {...}}; a missing key means "normal".
+static void apply_debug(JsonObject d)
+{
+    EyePattern pattern = pattern_from_str(d["pattern"] | "eye");
+    int st = eye_state_from_str(d["state"] | (const char *)NULL);
+    int em = -1;
+    if (d["emotion"].is<const char *>()) em = (int)emotion_from_str(d["emotion"].as<String>());
+    bool gaze_fixed = false;
+    float gx = 0.f, gy = 0.f;
+    if (d["gaze"].is<JsonArray>() && d["gaze"].size() == 2) {
+        gaze_fixed = true;
+        gx = constrain(d["gaze"][0] | 0.0f, -1.0f, 1.0f);
+        gy = constrain(d["gaze"][1] | 0.0f, -1.0f, 1.0f);
+    }
+    uint32_t off = 0;
+    if (d["off"].is<JsonArray>())
+        for (JsonVariant v : d["off"].as<JsonArray>())
+            for (auto &fx : FX_NAMES)
+                if (v.is<const char *>() && !strcmp(v.as<const char *>(), fx.name)) off |= fx.bit;
+    bool levels = d["v"].is<float>() || d["m"].is<float>();
+
+    lvgl_port_lock(-1);
+    dbg_pattern = pattern;
+    dbg_state = st;
+    dbg_emotion = em;
+    dbg_gaze_fixed = gaze_fixed;
+    dbg_gx = gx;
+    dbg_gy = gy;
+    dbg_speed = constrain(d["speed"] | 1.0f, 0.0f, 8.0f);
+    dbg_bright = constrain(d["bright"] | 1.0f, 0.0f, 3.0f);
+    dbg_off = off;
+    dbg_levels = levels;
+    dbg_v = constrain(d["v"] | 0.0f, 0.0f, 1.0f);
+    dbg_m = constrain(d["m"] | 0.0f, 0.0f, 1.0f);
+    lvgl_port_unlock();
+}
+
 // One message from the backend stream (WebSocket or USB serial). Returns whether
 // it was a message we understand.
 static bool handle_stream_message(const char *payload, size_t length)
@@ -1128,6 +1316,17 @@ static bool handle_stream_message(const char *payload, size_t length)
     if (doc["state"].is<const char*>()) {
         known = true;
         apply_display_state(doc);
+    }
+    if (doc["dbg"].is<JsonObject>()) {
+        known = true;
+        apply_debug(doc["dbg"].as<JsonObject>());
+    }
+    if (doc["act"].is<const char*>()) {
+        known = true;
+        const char *a = doc["act"];
+        if (!strcmp(a, "blink"))       act_blink = true;
+        else if (!strcmp(a, "focus"))  act_focus = true;
+        else if (!strcmp(a, "accent")) act_accent = true;
     }
     return known;
 }
@@ -1168,7 +1367,16 @@ static void usb_link_poll(void)
     unsigned long now = millis();
     if (now - last_heartbeat >= 1000) {
         last_heartbeat = now;
-        Serial.printf("{\"hal_display\":%lu}\n", now);
+        static uint32_t last_frames = 0;
+        uint32_t frames = st_frames;
+        bool dbg_on = dbg_pattern != PAT_EYE || dbg_state >= 0 || dbg_emotion >= 0 || dbg_gaze_fixed ||
+                      dbg_speed != 1.0f || dbg_bright != 1.0f || dbg_off || dbg_levels;
+        Serial.printf("{\"hal_display\":%lu,\"fps\":%u,\"paint_us\":%u,\"blinks\":%u,\"flicks\":%u,"
+                      "\"dbg\":%d,\"link\":\"%s\"}\n",
+                      now, (unsigned)(frames - last_frames), (unsigned)st_paint_us,
+                      (unsigned)st_blinks, (unsigned)st_flicks, dbg_on ? 1 : 0,
+                      usb_live() ? "usb" : (ws_connected ? "wifi" : "poll"));
+        last_frames = frames;
     }
 }
 
