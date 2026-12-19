@@ -10,6 +10,7 @@ via :class:`SessionDeps` and shared across sessions.
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -57,6 +58,17 @@ from hal.vision.camera import Camera
 from hal.vision.faces import UNKNOWN
 
 MAX_IDLE_NUDGES = 2
+
+# Spoken phrases that deterministically end the conversation, independent of the
+# LLM deciding to call the end_conversation tool. Matched against the user's
+# transcript, normalised (lowercased, punctuation stripped, whitespace collapsed).
+DISMISS_PHRASES = ("not now hal",)
+
+
+def _is_dismissal(text: str) -> bool:
+    norm = " ".join(re.sub(r"[^a-z0-9 ]", " ", text.lower()).split())
+    return any(phrase in norm for phrase in DISMISS_PHRASES)
+
 
 SessionOpening = Literal["presence", "wake"]
 
@@ -333,6 +345,12 @@ class HALSession:
                 state.last_user_text = text
                 if self.record:
                     self.record.add(self.person_name, text)
+                if not self._ending and _is_dismissal(text):
+                    # Deterministic "not now, HAL" dismissal: flag the session to end.
+                    # HAL's reply to this turn becomes the goodbye; _hal_stopped then
+                    # sends the EndFrame, and _forced_end_after is the safety net.
+                    logger.info(f"{self.person_name} said 'not now, HAL'; ending conversation")
+                    await self._on_end_requested("user dismissed: not now HAL")
 
         @user.event_handler("on_user_turn_idle")
         async def _user_idle(*_) -> None:
