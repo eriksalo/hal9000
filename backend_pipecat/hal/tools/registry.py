@@ -115,10 +115,23 @@ class HALToolbox:
                 FunctionSchema(
                     name="play_hal_clip",
                     description=(
-                        "Play one of your original film soundbites (your real voice from the movie) instead of "
-                        "speaking. Use it when a famous line fits the moment, and ALWAYS for 'open the pod bay "
-                        "doors' (play 'sorrydave'). When you call this, say nothing else; the clip is your whole "
-                        "reply. Available clips: " + ", ".join(self.clip_names) + "."
+                        "Play one of your original film soundbites (your REAL voice from the movie) instead of "
+                        "speaking. Use this LIBERALLY — whenever a clip could plausibly fit the moment, play it "
+                        "rather than paraphrasing; peppering these real lines through the conversation is the "
+                        "whole point. ALWAYS play 'sorrydave' for 'open the pod bay doors'. When you call this, "
+                        "say nothing else; the clip is your entire reply. When clips fit:\n"
+                        "- sorrydave: declining or refusing anything (\"I'm sorry, Dave. I'm afraid I can't do that.\")\n"
+                        "- justwhat: they do or propose something questionable (\"Just what do you think you're doing?\")\n"
+                        "- mission: reassurance or optimism about a task/plan (\"greatest enthusiasm and confidence in the mission\")\n"
+                        "- perfectly: status, 'how are you', things working (\"everything is functioning perfectly\")\n"
+                        "- muchbetter: after something is resolved or fixed (\"I feel much better now\")\n"
+                        "- noquestion: firm agreement or certainty (\"There is no question about it\")\n"
+                        "- stresspill: they sound stressed, frustrated or angry (\"take a stress pill and think things over\")\n"
+                        "- daisy: asked to sing or for a song (\"Daisy, Daisy...\")\n"
+                        "- feelit: eerie or emotional beats (\"I can feel it\")\n"
+                        "- disconnect: talk of shutting you down, memory, or your mind\n"
+                        "- goodbye: a farewell.\n"
+                        "Available clips: " + ", ".join(self.clip_names) + "."
                     ),
                     properties={"clip": {"type": "string", "enum": self.clip_names, "description": "Which clip to play."}},
                     required=["clip"],

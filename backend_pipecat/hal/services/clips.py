@@ -15,6 +15,10 @@ from pathlib import Path
 import numpy as np
 from loguru import logger
 
+# Movie dialogue sits well below Cartesia's TTS level, so peak-normalise each clip
+# to near full scale — otherwise clips play noticeably quieter than HAL's own voice.
+_PEAK_TARGET = 0.97
+
 
 def available_clips(clips_dir: Path) -> list[str]:
     """Sorted stems of the *.wav clips in ``clips_dir`` (empty if the dir is absent)."""
@@ -53,6 +57,9 @@ def load_clip_pcm(path: Path, target_rate: int) -> bytes | None:
     if channels > 1:
         audio = audio.reshape(-1, channels).mean(axis=1)
     audio = _resample(audio, src_rate, target_rate)
+    peak = float(np.max(np.abs(audio))) if len(audio) else 0.0
+    if peak > 0:
+        audio = audio * (_PEAK_TARGET * 32767.0 / peak)
     pcm = np.clip(np.round(audio), -32768, 32767).astype("<i2").tobytes()
     logger.info(f"Loaded sound clip {path} ({len(pcm) / (target_rate * 2):.1f}s @ {target_rate} Hz)")
     return pcm
