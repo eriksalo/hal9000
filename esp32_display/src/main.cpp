@@ -77,9 +77,21 @@ enum EyeState {
 };
 
 // Procedural eye framebuffer + distance LUT (both in PSRAM)
-static lv_obj_t  *eye_canvas = NULL;
-static lv_color_t *eye_buffer = NULL;   // EYE_CANVAS_SIZE^2 pixels
-static uint8_t    *eye_dist = NULL;     // per-pixel distance from center (EYE_DIST_OUTSIDE = black)
+// The eye is drawn straight into LVGL's draw buffer, which with full refresh is
+// the panel's back framebuffer: no intermediate canvas. Every byte a frame
+// moves through PSRAM competes with the panel's scan-out DMA, and starving
+// that DMA shows up as horizontal lines; the old canvas cost an extra 460 KB
+// written plus 460 KB read per frame.
+static lv_obj_t  *eye_obj = NULL;
+// Distance from the center for one quadrant (|dx|, |dy| < EYE_Q), in internal
+// RAM when it fits: 64 KB read per frame there instead of 230 KB from PSRAM.
+#define EYE_Q             256
+static uint8_t    *eye_dist = NULL;     // EYE_Q^2, EYE_DIST_OUTSIDE = black
+// Per-frame render inputs, computed by update_hal_eye(), used by the draw event.
+static uint8_t profR[256], profG[256], profB[256];
+static int eye_ox_out = 0, eye_oy_out = 0, eye_ox_in = 0, eye_oy_in = 0;
+static int eye_gcx = EYE_CANVAS_CENTER, eye_gcy = EYE_CANVAS_CENTER;
+static bool eye_frame_ready = false;
 // Status text: drawn onto a rotatable canvas image (a label can't rotate at
 // 16-bit color), so the recognized name reads upright on the tilted mount.
 #define STATUS_CANVAS_W   400
@@ -178,6 +190,7 @@ static Emotion emotion_from_str(const String &s) {
 #define GAZE_OUTER_GAIN 0.5f        // lens body layer travel per gaze unit
 #define EYE_IN_N        48          // inner-layer profile entries (covers r < EYE_R_HALO)
 #define EYE_IN_FEATHER  12.0f       // px over which the inner layer fades into the lens
+static uint8_t inR[EYE_IN_N], inG[EYE_IN_N], inB[EYE_IN_N], inA[EYE_IN_N];   // inner-layer profile
 static float gaze_cur_x = 0, gaze_cur_y = 0;    // applied gaze (eased), in gaze units
 static float gaze_tgt_x = 0, gaze_tgt_y = 0;    // desired gaze
 // Face position from the backend stream: x,y in -1..1 (screen space), 0 = no face.
@@ -253,6 +266,7 @@ static bool jpeg_decode_success = false;
 void create_hal_eye(void);
 void create_face_display(void);
 void update_hal_eye(lv_timer_t *timer);
+static void eye_draw_event(lv_event_t *e);
 void check_display_state(void);
 void apply_display_state(JsonDocument &doc);
 void fetch_face_frame(void);
@@ -305,7 +319,12 @@ void setup()
 #if ESP_PANEL_DRIVERS_BUS_ENABLE_RGB && CONFIG_IDF_TARGET_ESP32S3
     auto lcd_bus = lcd->getBus();
     if (lcd_bus->getBasicAttributes().type == ESP_PANEL_BUS_TYPE_RGB) {
-        static_cast<BusRGB *>(lcd_bus)->configRGB_BounceBufferSize(lcd->getFrameWidth() * 10);
+        // The panel scans out of PSRAM through these internal-RAM bounce buffers;
+        // when the CPU hogs PSRAM and they run dry, the panel shows horizontal
+        // lines. 20 rows of slack (stock: 10), and a 14 MHz pixel clock (stock 16,
+        // ~47 Hz refresh, still above the eye's 30 fps) to take less bandwidth.
+        static_cast<BusRGB *>(lcd_bus)->configRGB_BounceBufferSize(lcd->getFrameWidth() * 20);
+        static_cast<BusRGB *>(lcd_bus)->configRGB_FreqHz(14 * 1000 * 1000);
     }
 #endif
 #endif
@@ -470,40 +489,180 @@ static void net_task(void *arg)
     }
 }
 
+// 8x8 ordered (Bayer) dither: spreads the RGB565 quantization error across
+// neighbouring pixels with 64 fine gradations, so the smooth 8-bit gradient
+// does not show concentric bands. Amplitude sits slightly above each channel's
+// step (red/blue: 8, green: 4) so no residual contour rings survive.
+static const uint8_t bayer8[64] = {
+     0, 32,  8, 40,  2, 34, 10, 42,
+    48, 16, 56, 24, 50, 18, 58, 26,
+    12, 44,  4, 36, 14, 46,  6, 38,
+    60, 28, 52, 20, 62, 30, 54, 22,
+     3, 35, 11, 43,  1, 33,  9, 41,
+    51, 19, 59, 27, 49, 17, 57, 25,
+    15, 47,  7, 39, 13, 45,  5, 37,
+    63, 31, 55, 23, 61, 29, 53, 21,
+};
+
+static inline lv_color_t dither_px(uint8_t R, uint8_t G, uint8_t B, int bt)
+{
+    int r = R + ((bt * 10) >> 6);
+    int g = G + ((bt *  6) >> 6);
+    int b = B + ((bt * 10) >> 6);
+    if (r > 255) r = 255; else if (r < 0) r = 0;
+    if (g > 255) g = 255; else if (g < 0) g = 0;
+    if (b > 255) b = 255; else if (b < 0) b = 0;
+    return lv_color_make((uint8_t)r, (uint8_t)g, (uint8_t)b);
+}
+
+// Distance of eye-space point (dx, dy) from the center, via the quadrant LUT.
+static inline uint8_t eye_dist_at(int dx, int dy)
+{
+    if (dx < 0) dx = -dx;
+    if (dy < 0) dy = -dy;
+    if (dx >= EYE_Q || dy >= EYE_Q) return EYE_DIST_OUTSIDE;
+    return eye_dist[(size_t)dy * EYE_Q + dx];
+}
+
+// Paint the eye into LVGL's draw buffer (the panel's back framebuffer) within
+// the clip area. Coordinates are relative to the eye object's top-left corner.
+static void eye_paint(lv_draw_ctx_t *ctx, const lv_area_t *obj_area)
+{
+    const lv_area_t *clip = ctx->clip_area;
+    const lv_area_t *ba = ctx->buf_area;
+    lv_color_t *buf = (lv_color_t *)ctx->buf;
+    const int stride = lv_area_get_width(ba);
+    const int x0 = obj_area->x1, y0 = obj_area->y1;      // eye origin on screen
+
+    // Outer layer: the lens body, shifted by (ox_out, oy_out).
+    const int ocx = EYE_CANVAS_CENTER + eye_ox_out, ocy = EYE_CANVAS_CENTER + eye_oy_out;
+    for (int sy = clip->y1; sy <= clip->y2; sy++) {
+        const int y = sy - y0;
+        lv_color_t *frow = buf + (size_t)(sy - ba->y1) * stride - ba->x1;   // frow[sx]
+        const uint8_t *brow = &bayer8[(y & 7) << 3];
+        int dy = y - ocy;
+        if (dy < 0) dy = -dy;
+        if (dy >= EYE_Q) {
+            for (int sx = clip->x1; sx <= clip->x2; sx++) frow[sx] = lv_color_black();
+            continue;
+        }
+        const uint8_t *drow = eye_dist + (size_t)dy * EYE_Q;
+        for (int sx = clip->x1; sx <= clip->x2; sx++) {
+            int dx = sx - x0 - ocx;
+            if (dx < 0) dx = -dx;
+            uint8_t d = (dx < EYE_Q) ? drow[dx] : EYE_DIST_OUTSIDE;
+            if (d >= EYE_PROFILE_MAX) { frow[sx] = lv_color_black(); continue; }
+            frow[sx] = dither_px(profR[d], profG[d], profB[d], (int)brow[(sx - x0) & 7] - 32);
+        }
+    }
+
+    // Inner layer: core + halo composited over the lens at its own, larger offset.
+    const int icx = EYE_CANVAS_CENTER + eye_ox_in, icy = EYE_CANVAS_CENTER + eye_oy_in;
+    int ys1 = y0 + icy - (EYE_IN_N - 1), ys2 = y0 + icy + (EYE_IN_N - 1);
+    int xs1 = x0 + icx - (EYE_IN_N - 1), xs2 = x0 + icx + (EYE_IN_N - 1);
+    if (ys1 < clip->y1) ys1 = clip->y1;
+    if (ys2 > clip->y2) ys2 = clip->y2;
+    if (xs1 < clip->x1) xs1 = clip->x1;
+    if (xs2 > clip->x2) xs2 = clip->x2;
+    for (int sy = ys1; sy <= ys2; sy++) {
+        const int y = sy - y0;
+        lv_color_t *frow = buf + (size_t)(sy - ba->y1) * stride - ba->x1;
+        const uint8_t *brow = &bayer8[(y & 7) << 3];
+        for (int sx = xs1; sx <= xs2; sx++) {
+            uint8_t d = eye_dist_at(sx - x0 - icx, y - icy);
+            if (d >= EYE_IN_N) continue;
+            uint8_t alpha = inA[d];
+            if (alpha == 0) continue;
+            lv_color_t ci = dither_px(inR[d], inG[d], inB[d], (int)brow[(sx - x0) & 7] - 32);
+            frow[sx] = (alpha == 255) ? ci : lv_color_mix(ci, frow[sx], alpha);
+        }
+    }
+
+    // Specular glint on the front glass.
+    const int gr = 7;
+    for (int dy = -gr; dy <= gr; dy++) {
+        int sy = y0 + eye_gcy + dy;
+        if (sy < clip->y1 || sy > clip->y2) continue;
+        lv_color_t *frow = buf + (size_t)(sy - ba->y1) * stride - ba->x1;
+        for (int dx = -gr; dx <= gr; dx++) {
+            int sx = x0 + eye_gcx + dx;
+            if (sx < clip->x1 || sx > clip->x2) continue;
+            float d2 = (float)(dx * dx + dy * dy);
+            if (d2 > (float)(gr * gr)) continue;
+            float a = 1.0f - sqrtf(d2) / (float)gr;
+            a *= a;
+            if (a < 0.12f) continue;
+            frow[sx] = lv_color_make(255, (uint8_t)(210 + 45 * a), (uint8_t)(150 + 95 * a));
+        }
+    }
+}
+
+static void eye_draw_event(lv_event_t *e)
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    lv_obj_t *obj = lv_event_get_target(e);
+    if (code == LV_EVENT_COVER_CHECK) {
+        // Opaque over its whole area, so LVGL need not draw the screen behind it.
+        lv_cover_check_info_t *info = (lv_cover_check_info_t *)lv_event_get_param(e);
+        if (info->res == LV_COVER_RES_MASKED) return;
+        if (_lv_area_is_in(info->area, &obj->coords, 0)) info->res = LV_COVER_RES_COVER;
+        else info->res = LV_COVER_RES_NOT_COVER;
+    } else if (code == LV_EVENT_DRAW_MAIN) {
+        lv_draw_ctx_t *ctx = lv_event_get_draw_ctx(e);
+        lv_area_t clip;
+        if (!_lv_area_intersect(&clip, ctx->clip_area, &obj->coords)) return;
+        if (eye_dist == NULL || !eye_frame_ready) {
+            lv_draw_rect_dsc_t dsc;
+            lv_draw_rect_dsc_init(&dsc);
+            dsc.bg_color = lv_color_black();
+            lv_draw_rect(ctx, &dsc, &clip);
+            return;
+        }
+        const lv_area_t *saved = ctx->clip_area;
+        ctx->clip_area = &clip;
+        eye_paint(ctx, &obj->coords);
+        ctx->clip_area = saved;
+    }
+}
+
 void create_hal_eye(void)
 {
     // Black screen background; the eye lives inside a centered canvas.
     lv_obj_set_style_bg_color(lv_scr_act(), lv_color_black(), 0);
     randomSeed(micros());   // vary idle gaze/blink timing across boots
 
-    // Allocate the eye framebuffer and a distance-from-center LUT in PSRAM.
-    size_t npx = (size_t)EYE_CANVAS_SIZE * EYE_CANVAS_SIZE;
-    eye_buffer = (lv_color_t *)heap_caps_malloc(npx * sizeof(lv_color_t), MALLOC_CAP_SPIRAM);
-    eye_dist   = (uint8_t *)heap_caps_malloc(npx, MALLOC_CAP_SPIRAM);
-    if (eye_buffer == NULL || eye_dist == NULL) {
-        Serial.println("ERROR: Failed to allocate eye buffers in PSRAM!");
+    // Quadrant distance LUT: internal RAM if that still leaves WiFi plenty of
+    // room (it is allocated before WiFi starts), else PSRAM.
+    size_t free_int = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (free_int > EYE_Q * EYE_Q + 120 * 1024)
+        eye_dist = (uint8_t *)heap_caps_malloc(EYE_Q * EYE_Q, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    Serial.printf("Eye LUT in %s (internal free before: %u)\n",
+                  eye_dist ? "internal RAM" : "PSRAM", (unsigned)free_int);
+    if (eye_dist == NULL) {
+        eye_dist = (uint8_t *)heap_caps_malloc(EYE_Q * EYE_Q, MALLOC_CAP_SPIRAM);
+    }
+    if (eye_dist == NULL) {
+        Serial.println("ERROR: Failed to allocate the eye LUT!");
         return;
     }
-
-    // Precompute each pixel's rounded distance from the center. Pixels beyond the
-    // glow radius are tagged so the profile renders them black. This turns the
-    // per-frame fill into one byte-read + one table lookup per pixel.
-    for (int y = 0; y < EYE_CANVAS_SIZE; y++) {
-        int dy = y - EYE_CANVAS_CENTER;
-        int dy2 = dy * dy;
-        uint8_t *row = eye_dist + (size_t)y * EYE_CANVAS_SIZE;
-        for (int x = 0; x < EYE_CANVAS_SIZE; x++) {
-            int dx = x - EYE_CANVAS_CENTER;
-            int d = (int)(sqrtf((float)(dx * dx + dy2)) + 0.5f);
-            row[x] = (d < EYE_PROFILE_MAX) ? (uint8_t)d : EYE_DIST_OUTSIDE;
+    // Each entry is the rounded distance; beyond the glow it is tagged so the
+    // profile renders it black. One byte-read + one table lookup per pixel.
+    for (int dy = 0; dy < EYE_Q; dy++) {
+        uint8_t *row = eye_dist + (size_t)dy * EYE_Q;
+        for (int dx = 0; dx < EYE_Q; dx++) {
+            int d = (int)(sqrtf((float)(dx * dx + dy * dy)) + 0.5f);
+            row[dx] = (d < EYE_PROFILE_MAX) ? (uint8_t)d : EYE_DIST_OUTSIDE;
         }
     }
 
-    // Canvas centered on the screen.
-    eye_canvas = lv_canvas_create(lv_scr_act());
-    lv_canvas_set_buffer(eye_canvas, eye_buffer, EYE_CANVAS_SIZE, EYE_CANVAS_SIZE, LV_IMG_CF_TRUE_COLOR);
-    lv_obj_align(eye_canvas, LV_ALIGN_CENTER, 0, 0);
-    lv_canvas_fill_bg(eye_canvas, lv_color_black(), LV_OPA_COVER);
+    // A plain full-screen object whose draw event paints the eye. It claims to
+    // cover its area, so LVGL skips filling the screen background beneath it.
+    eye_obj = lv_obj_create(lv_scr_act());
+    lv_obj_remove_style_all(eye_obj);
+    lv_obj_set_size(eye_obj, EYE_CANVAS_SIZE, EYE_CANVAS_SIZE);
+    lv_obj_align(eye_obj, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_clear_flag(eye_obj, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(eye_obj, eye_draw_event, LV_EVENT_ALL, NULL);
 
     // Status text on a rotatable canvas image. Unlike a label, a canvas/image
     // CAN rotate at LV_COLOR_DEPTH 16 (it owns its TRUE_COLOR_ALPHA buffer), so
@@ -644,7 +803,7 @@ static void update_eye_expression(unsigned long now)
 
 void update_hal_eye(lv_timer_t *timer)
 {
-    if (current_mode == MODE_FACE || eye_buffer == NULL || render_paused) return;
+    if (current_mode == MODE_FACE || eye_dist == NULL || render_paused) return;
 
     // Animation clock. Never feed raw millis() to float math: a float holds 24
     // bits, so after ~4.7 h of uptime the clock advanced in 2 ms steps and after
@@ -779,8 +938,6 @@ void update_hal_eye(lv_timer_t *timer)
     // smooth gradient doesn't show concentric banding on the panel.
     // Two layers: prof* is the lens body + glow (with plain lens where the core
     // would be), in* is the core + halo that slides over it with the gaze.
-    static uint8_t profR[256], profG[256], profB[256];
-    static uint8_t inR[EYE_IN_N], inG[EYE_IN_N], inB[EYE_IN_N], inA[EYE_IN_N];
     float hotR = c->hotR, hotG = c->hotG;
     // Lens intensity at its inner edge; the outer layer continues it to the center.
     float f0 = bright * (1.0f + waveAmp * sinf(ph_wave));
@@ -846,85 +1003,11 @@ void update_hal_eye(lv_timer_t *timer)
     }
     for (int r = EYE_PROFILE_MAX; r < 256; r++) { profR[r] = profG[r] = profB[r] = 0; }
 
-    // --- Fill the framebuffer, dithering 8-bit color down to RGB565 ----------
-    // An 8x8 ordered (Bayer) dither spreads the quantization error across neighbouring
-    // pixels with 64 fine gradations, turning hard colour steps into a smooth gradient.
-    // Dither amplitude is tuned slightly above each channel's quantization step
-    // (red/blue: 8, green: 4) so no residual contour rings survive.
-    static const uint8_t bayer8[64] = {
-         0, 32,  8, 40,  2, 34, 10, 42,
-        48, 16, 56, 24, 50, 18, 58, 26,
-        12, 44,  4, 36, 14, 46,  6, 38,
-        60, 28, 52, 20, 62, 30, 54, 22,
-         3, 35, 11, 43,  1, 33,  9, 41,
-        51, 19, 59, 27, 49, 17, 57, 25,
-        15, 47,  7, 39, 13, 45,  5, 37,
-        63, 31, 55, 23, 61, 29, 53, 21,
-    };
-    lv_color_t *fb = eye_buffer;
-    uint8_t *dl = eye_dist;
-
-    // Layer offsets for this frame (whole pixels).
-    const int ox_out = (int)lroundf(gaze_cur_x * GAZE_OUTER_GAIN);
-    const int oy_out = (int)lroundf(gaze_cur_y * GAZE_OUTER_GAIN);
-    const int ox_in  = (int)lroundf(gaze_cur_x * GAZE_INNER_GAIN);
-    const int oy_in  = (int)lroundf(gaze_cur_y * GAZE_INNER_GAIN);
-
-    // Outer layer: the distance LUT read at a shifted position moves the whole
-    // lens body by (ox_out, oy_out) for free.
-    const int x_lo = (ox_out > 0) ? ox_out : 0;
-    const int x_hi = (ox_out < 0) ? EYE_CANVAS_SIZE + ox_out : EYE_CANVAS_SIZE;
-    for (int y = 0; y < EYE_CANVAS_SIZE; y++) {
-        lv_color_t *frow = fb + (size_t)y * EYE_CANVAS_SIZE;
-        int ys = y - oy_out;
-        if (ys < 0 || ys >= EYE_CANVAS_SIZE) {
-            for (int x = 0; x < EYE_CANVAS_SIZE; x++) frow[x] = lv_color_black();
-            continue;
-        }
-        const uint8_t *brow = &bayer8[(y & 7) << 3];
-        const uint8_t *drow = dl + (size_t)ys * EYE_CANVAS_SIZE - ox_out;   // drow[x] = dist at (x - ox_out)
-        for (int x = 0; x < x_lo; x++) frow[x] = lv_color_black();
-        for (int x = x_hi; x < EYE_CANVAS_SIZE; x++) frow[x] = lv_color_black();
-        for (int x = x_lo; x < x_hi; x++) {
-            uint8_t d = drow[x];
-            if (d >= EYE_PROFILE_MAX) { frow[x] = lv_color_black(); continue; }
-            int bt = (int)brow[x & 7] - 32;         // -32..+31
-            int r = profR[d] + ((bt * 10) >> 6);    // red step ~8 (5-bit channel)
-            int g = profG[d] + ((bt *  6) >> 6);    // green step ~4 (6-bit channel)
-            int b = profB[d] + ((bt * 10) >> 6);
-            if (r > 255) r = 255; else if (r < 0) r = 0;
-            if (g > 255) g = 255; else if (g < 0) g = 0;
-            if (b > 255) b = 255; else if (b < 0) b = 0;
-            frow[x] = lv_color_make((uint8_t)r, (uint8_t)g, (uint8_t)b);
-        }
-    }
-
-    // Inner layer: core + halo composited over the lens at its own, larger offset.
-    const int icx = EYE_CANVAS_CENTER + ox_in, icy = EYE_CANVAS_CENTER + oy_in;
-    for (int y = icy - (EYE_IN_N - 1); y <= icy + (EYE_IN_N - 1); y++) {
-        int ys = y - oy_in;
-        if (y < 0 || y >= EYE_CANVAS_SIZE || ys < 0 || ys >= EYE_CANVAS_SIZE) continue;
-        const uint8_t *brow = &bayer8[(y & 7) << 3];
-        const uint8_t *drow = dl + (size_t)ys * EYE_CANVAS_SIZE;
-        lv_color_t *frow = fb + (size_t)y * EYE_CANVAS_SIZE;
-        for (int x = icx - (EYE_IN_N - 1); x <= icx + (EYE_IN_N - 1); x++) {
-            int xs = x - ox_in;
-            if (x < 0 || x >= EYE_CANVAS_SIZE || xs < 0 || xs >= EYE_CANVAS_SIZE) continue;
-            uint8_t d = drow[xs];
-            if (d >= EYE_IN_N) continue;
-            uint8_t alpha = inA[d];
-            if (alpha == 0) continue;
-            int bt = (int)brow[x & 7] - 32;
-            int r = inR[d] + ((bt * 10) >> 6);
-            int g = inG[d] + ((bt *  6) >> 6);
-            int b = inB[d] + ((bt * 10) >> 6);
-            if (r > 255) r = 255; else if (r < 0) r = 0;
-            if (g > 255) g = 255; else if (g < 0) g = 0;
-            if (b > 255) b = 255; else if (b < 0) b = 0;
-            lv_color_t ci = lv_color_make((uint8_t)r, (uint8_t)g, (uint8_t)b);
-            frow[x] = (alpha == 255) ? ci : lv_color_mix(ci, frow[x], alpha);
-        }
-    }
+    // Layer offsets (whole pixels) and the glint position for this frame.
+    eye_ox_out = (int)lroundf(gaze_cur_x * GAZE_OUTER_GAIN);
+    eye_oy_out = (int)lroundf(gaze_cur_y * GAZE_OUTER_GAIN);
+    eye_ox_in  = (int)lroundf(gaze_cur_x * GAZE_INNER_GAIN);
+    eye_oy_in  = (int)lroundf(gaze_cur_y * GAZE_INNER_GAIN);
 
     // --- Specular glint: a bright highlight that orbits the lens -------------
     // During "thinking" it sweeps the mid-lens like a scanning beam; otherwise it
@@ -932,27 +1015,13 @@ void update_hal_eye(lv_timer_t *timer)
     // the lens, so it does not follow the gaze (it drifts slightly the other way).
     float ga = ph_glint;
     float orbitR = (eye_state == EYE_THINKING) ? 125.0f : (EYE_R_HALO * 0.55f);
-    int gcx = EYE_CANVAS_CENTER + (int)(cosf(ga) * orbitR - gaze_cur_x * 0.25f) - 2;
-    int gcy = EYE_CANVAS_CENTER + (int)(sinf(ga) * orbitR - gaze_cur_y * 0.25f) - 3;
-    const int gr = 7;
-    for (int dy = -gr; dy <= gr; dy++) {
-        int py = gcy + dy;
-        if (py < 0 || py >= EYE_CANVAS_SIZE) continue;
-        for (int dx = -gr; dx <= gr; dx++) {
-            int px = gcx + dx;
-            if (px < 0 || px >= EYE_CANVAS_SIZE) continue;
-            float d2 = (float)(dx * dx + dy * dy);
-            if (d2 > (float)(gr * gr)) continue;
-            float a = 1.0f - sqrtf(d2) / (float)gr;
-            a *= a;
-            if (a < 0.12f) continue;
-            fb[(size_t)py * EYE_CANVAS_SIZE + px] =
-                lv_color_make(255, (uint8_t)(210 + 45 * a), (uint8_t)(150 + 95 * a));
-        }
-    }
+    eye_gcx = EYE_CANVAS_CENTER + (int)(cosf(ga) * orbitR - gaze_cur_x * 0.25f) - 2;
+    eye_gcy = EYE_CANVAS_CENTER + (int)(sinf(ga) * orbitR - gaze_cur_y * 0.25f) - 3;
 
-    lv_obj_invalidate(eye_canvas);
+    eye_frame_ready = true;
+    lv_obj_invalidate(eye_obj);   // the pixels are written by eye_draw_event()
 }
+
 
 // Apply a display payload ({"mode","state","person","emotion"}) from either the
 // WebSocket stream or the HTTP poll.
@@ -1156,14 +1225,14 @@ void check_display_state(void)
 
 void show_eye_mode(void)
 {
-    if (eye_canvas) lv_obj_clear_flag(eye_canvas, LV_OBJ_FLAG_HIDDEN);
+    if (eye_obj) lv_obj_clear_flag(eye_obj, LV_OBJ_FLAG_HIDDEN);
     if (face_canvas) lv_obj_add_flag(face_canvas, LV_OBJ_FLAG_HIDDEN);
     Serial.println("Switched to EYE mode");
 }
 
 void show_face_mode(void)
 {
-    if (eye_canvas) lv_obj_add_flag(eye_canvas, LV_OBJ_FLAG_HIDDEN);
+    if (eye_obj) lv_obj_add_flag(eye_obj, LV_OBJ_FLAG_HIDDEN);
     if (face_canvas) lv_obj_clear_flag(face_canvas, LV_OBJ_FLAG_HIDDEN);
     Serial.println("Switched to FACE mode");
 }
