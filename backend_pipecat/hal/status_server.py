@@ -177,6 +177,15 @@ DASHBOARD_HTML = r"""<!doctype html>
   <div class="panel eyedbg-panel">
     <h2 style="margin:0">Eye</h2>
     <div class="eyebtns">
+      <span class="tag" style="align-self:center;min-width:52px">Mode</span>
+      <button data-state="" onclick="eyeState('')" title="HAL picks the mode">Auto</button>
+      <button data-state="idle" onclick="eyeState('idle')">Idle</button>
+      <button data-state="listening" onclick="eyeState('listening')">Listening</button>
+      <button data-state="thinking" onclick="eyeState('thinking')">Thinking</button>
+      <button data-state="speaking" onclick="eyeState('speaking')">Speaking</button>
+    </div>
+    <div class="eyebtns">
+      <span class="tag" style="align-self:center;min-width:52px">Look</span>
       <button data-preset="normal" onclick="eyePreset('normal')" title="HAL drives the eye">Normal</button>
       <button data-preset="steady" onclick="eyePreset('steady')" title="no blinks, flickers or breathing">Steady</button>
       <button data-preset="freeze" onclick="eyePreset('freeze')" title="stop all animation">Freeze</button>
@@ -279,14 +288,17 @@ const EYE_PRESETS = {
   freeze: { speed:0 },
   bars:   { pattern:'bars' },
 };
+let eyeCur={preset:'normal', state:''};
 function presetOf(dbg){
-  const k=JSON.stringify(dbg||{});
+  const {state, ...rest}=dbg||{}; const k=JSON.stringify(rest);
   for(const [n,p] of Object.entries(EYE_PRESETS)) if(JSON.stringify(p)===k) return n;
   return null;
 }
 function eyeShow(d){
-  const cur=presetOf(d.debug);
+  const cur=presetOf(d.debug), st=(d.debug||{}).state||'';
+  if(cur!==null) eyeCur={preset:cur, state:st};
   document.querySelectorAll('.eyebtns button[data-preset]').forEach(b=>b.classList.toggle('on', b.dataset.preset===cur));
+  document.querySelectorAll('.eyebtns button[data-state]').forEach(b=>b.classList.toggle('on', b.dataset.state===st));
   const s=d.stats||{};
   if(s.fps!=null){
     const stale=s.age_s!=null && s.age_s>3;
@@ -295,8 +307,11 @@ function eyeShow(d){
       (cur===null?' · <span style="color:var(--amber)">custom overrides</span>':'');
   }
 }
-async function eyePreset(name){
-  try { const r=await fetch('/api/hal/eye',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(EYE_PRESETS[name])});
+function eyePreset(name){ eyeCur.preset=name; eyeSend(); }
+function eyeState(name){ eyeCur.state=name; eyeSend(); }
+async function eyeSend(){
+  const body={...EYE_PRESETS[eyeCur.preset]}; if(eyeCur.state) body.state=eyeCur.state;
+  try { const r=await fetch('/api/hal/eye',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
     const d=await r.json(); if(d.error) flash(d.error); else eyeShow(d); }
   catch(e){ flash('eye request failed'); }
 }
