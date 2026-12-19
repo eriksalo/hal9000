@@ -77,7 +77,12 @@
 #define LVGL_PORT_AVOID_TEARING_MODE            (CONFIG_LVGL_PORT_AVOID_TEARING_MODE)
                                                         // Valid if using ESP-IDF
 #else
-#define LVGL_PORT_AVOID_TEARING_MODE            (0)     // Valid if using Arduino
+// Mode 1: LVGL renders each frame into the panel's back framebuffer and the
+// panel flips to it on vsync. With mode 0 every frame was copied into the
+// framebuffer the panel was scanning out, so the animated eye tore into
+// horizontal bands. The eye redraws the whole screen anyway, so full refresh
+// costs nothing extra (and drops LVGL's own two 460 KB PSRAM draw buffers).
+#define LVGL_PORT_AVOID_TEARING_MODE            (1)     // Valid if using Arduino
 #endif
 
 #if LVGL_PORT_AVOID_TEARING_MODE != 0

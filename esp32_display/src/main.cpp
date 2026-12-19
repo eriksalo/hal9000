@@ -559,11 +559,25 @@ void create_face_display(void)
     lv_canvas_fill_bg(face_canvas, lv_color_black(), LV_OPA_COVER);
 }
 
+// Wrap an accumulated phase into [0, 2*pi) so it never loses float precision.
+static inline float wrap_phase(float p)
+{
+    const float TAU = 6.2831853f;
+    p = fmodf(p, TAU);
+    return (p < 0.f) ? p + TAU : p;
+}
+
+// sin(t * rate + off) for a millis() timestamp, reduced in double first so it
+// stays smooth at any uptime.
+static inline float osc(unsigned long t, float rate, float off = 0.0f)
+{
+    return sinf((float)fmod((double)t * (double)rate, 6.283185307179586) + off);
+}
+
 // Drive the eye's physical "life": where it looks (gaze), occasional blinks, and
 // a brief flare when it recognizes someone. Writes the globals the renderer reads.
-static void update_eye_expression(float ms)
+static void update_eye_expression(unsigned long now)
 {
-    unsigned long now = millis();
 
     // --- Gaze target by context ---------------------------------------------
     float gaze_ease = 0.10f;
@@ -597,7 +611,7 @@ static void update_eye_expression(float ms)
     if (blink_next == 0) blink_next = now + (unsigned long)random(2500, 7000);
     blink_mul = 1.0f;
     if (blink_t0) {
-        float bd = ms - (float)blink_t0;
+        float bd = (float)(now - blink_t0);
         const float BL = 170.f;                      // blink duration (ms)
         if (bd >= BL) {
             blink_t0 = 0;
@@ -616,7 +630,7 @@ static void update_eye_expression(float ms)
     // --- Focus flare when a known face is acquired --------------------------
     focus_flare = 0.0f; focus_constrict = 1.0f;
     if (focus_t0) {
-        float fd = ms - (float)focus_t0;
+        float fd = (float)(now - focus_t0);
         const float FD = 1200.f;
         if (fd >= FD) {
             focus_t0 = 0;
@@ -632,10 +646,19 @@ void update_hal_eye(lv_timer_t *timer)
 {
     if (current_mode == MODE_FACE || eye_buffer == NULL || render_paused) return;
 
-    float ms = (float)millis();
+    // Animation clock. Never feed raw millis() to float math: a float holds 24
+    // bits, so after ~4.7 h of uptime the clock advanced in 2 ms steps and after
+    // a week in 64 ms steps - every sine-driven motion stuttered and jumped.
+    // Phases are accumulated per frame (wrapped to 2*pi) or taken modulo 2*pi in
+    // double, so they stay smooth however long the display has been up.
+    const unsigned long now = millis();
+    static unsigned long last_frame = 0;
+    float dt = (last_frame == 0) ? 33.0f : (float)(now - last_frame);
+    if (dt > 200.0f) dt = 200.0f;            // after a pause, do not lurch
+    last_frame = now;
 
     // --- Expression overlays: gaze, blink, focus ------------------------------
-    update_eye_expression(ms);
+    update_eye_expression(now);
 
     // --- Target parameters for the active look --------------------------------
     // An active emotion (HAL's attitude) overrides the base state. Fields:
@@ -695,8 +718,15 @@ void update_hal_eye(lv_timer_t *timer)
     c->jitter += (tgt.jitter - c->jitter) * k;
     c->glintSpeed += (tgt.glintSpeed - c->glintSpeed) * k;
 
+    // Phase accumulators for the eased (time-varying) speeds: integrating the
+    // speed also keeps a mood change from jumping the phase.
+    static float ph_breathe = 0.f, ph_wave = 0.f, ph_glint = 0.f;
+    ph_breathe = wrap_phase(ph_breathe + dt * c->breatheSpeed);
+    ph_wave    = wrap_phase(ph_wave + dt * c->waveDir * c->waveSpeed);
+    ph_glint   = wrap_phase(ph_glint + dt * c->glintSpeed);
+
     // --- Global brightness envelope ------------------------------------------
-    float breathe = 0.5f + 0.5f * sinf(ms * c->breatheSpeed);
+    float breathe = 0.5f + 0.5f * sinf(ph_breathe);
     float bright = (1.0f - c->breatheAmp) + c->breatheAmp * breathe;
 
     // --- Live audio: the eye is driven by the real sound ----------------------
@@ -719,26 +749,26 @@ void update_hal_eye(lv_timer_t *timer)
 
     // Synthetic speech jitter: only when there is no live audio to follow.
     if (c->jitter > 0.01f && !live) {
-        float env = 0.5f + 0.5f * sinf(ms * 0.019f);
-        env *= 0.6f + 0.4f * (0.5f + 0.5f * sinf(ms * 0.043f + 1.0f));
+        float env = 0.5f + 0.5f * osc(now, 0.019f);
+        env *= 0.6f + 0.4f * (0.5f + 0.5f * osc(now, 0.043f, 1.0f));
         bright = bright * (1.0f - c->jitter) + (0.72f + 0.6f * env) * c->jitter;
     }
 
     // Occasional brief flicker so HAL never feels static.
-    float flick = sinf(ms * 0.013f) * sinf(ms * 0.07f);
+    float flick = osc(now, 0.013f) * osc(now, 0.07f);
     if (flick > 0.93f) bright *= 0.82f;
 
     // Blink collapses brightness; focus-lock flares it on recognition.
     bright = bright * blink_mul + focus_flare;
 
     // Accent ring: a bright band that expands and fades whenever the state changes.
-    float acc_age = ms - (float)eye_accent_t0;
+    float acc_age = (float)(now - eye_accent_t0);
     float acc_r = acc_age * 0.42f;                                   // travels outward (px)
     float acc_amp = (acc_age < 1100.f) ? expf(-acc_age / 320.f) * 0.9f : 0.0f;
 
     // White-hot core dilates on its own slow rhythm; a blink tightens it to a
     // slit and recognition briefly constricts it.
-    float coreShim = 0.5f + 0.5f * sinf(ms * 0.006f);
+    float coreShim = 0.5f + 0.5f * osc(now, 0.006f);
     float coreR = (c->coreR + coreShim * 3.0f) * (0.35f + 0.65f * blink_mul) * focus_constrict;
     coreR *= 1.0f + 0.45f * lvl_voice;                  // the core swells with HAL's voice
     float waveAmp = c->waveAmp + 0.30f * mic_eff;       // your voice stirs the lens ripples
@@ -753,7 +783,7 @@ void update_hal_eye(lv_timer_t *timer)
     static uint8_t inR[EYE_IN_N], inG[EYE_IN_N], inB[EYE_IN_N], inA[EYE_IN_N];
     float hotR = c->hotR, hotG = c->hotG;
     // Lens intensity at its inner edge; the outer layer continues it to the center.
-    float f0 = bright * (1.0f + waveAmp * sinf(c->waveDir * ms * c->waveSpeed));
+    float f0 = bright * (1.0f + waveAmp * sinf(ph_wave));
     if (f0 < 0.f) f0 = 0.f;
     for (int r = 0; r < EYE_PROFILE_MAX; r++) {
         float fr = (float)r;
@@ -774,7 +804,7 @@ void update_hal_eye(lv_timer_t *timer)
         } else if (fr < EYE_R_LENS) {             // main lens: radial gradient + ripple
             float t = (fr - EYE_R_HALO) / (EYE_R_LENS - EYE_R_HALO);   // 0 inner -> 1 outer
             float radial = 1.0f - 0.72f * t;                           // brighter toward center
-            float phase = c->waveFreq * t * 6.2832f + c->waveDir * ms * c->waveSpeed;
+            float phase = c->waveFreq * t * 6.2832f + ph_wave;
             float f = radial * bright * (1.0f + waveAmp * sinf(phase));
             if (acc_amp > 0.002f) {               // expanding accent band
                 float d = fr - acc_r;
@@ -900,7 +930,7 @@ void update_hal_eye(lv_timer_t *timer)
     // During "thinking" it sweeps the mid-lens like a scanning beam; otherwise it
     // hovers near the center like a reflection on glass. It sits on the front of
     // the lens, so it does not follow the gaze (it drifts slightly the other way).
-    float ga = ms * c->glintSpeed;
+    float ga = ph_glint;
     float orbitR = (eye_state == EYE_THINKING) ? 125.0f : (EYE_R_HALO * 0.55f);
     int gcx = EYE_CANVAS_CENTER + (int)(cosf(ga) * orbitR - gaze_cur_x * 0.25f) - 2;
     int gcy = EYE_CANVAS_CENTER + (int)(sinf(ga) * orbitR - gaze_cur_y * 0.25f) - 3;
