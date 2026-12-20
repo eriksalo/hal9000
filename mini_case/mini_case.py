@@ -48,7 +48,7 @@ DOME_DIA = 50.0
 @dataclass(frozen=True)
 class Params:
     scale: float = 0.70
-    depth: float = 20.0  # display stack needs ~19.5; 0.70 x 25 would be 17.5
+    depth: float = 21.0  # speaker needs 20.4, display stack ~19.5; 0.70 x 25 would be 17.5
     wall: float = 2.4
     lip_overlap: float = 3.0  # how far the front trim covers the panel edges
     lip_t: float = 2.0  # front trim thickness = how far panels sit recessed
@@ -83,6 +83,15 @@ class Params:
     grill_hole: float = 1.8
     grill_pitch: float = 3.0
     grill_margin: float = 2.0
+
+    # Speaker: body sits against the grill back, side tabs bolt to posts.
+    speaker_w: float = 28.0
+    speaker_h: float = 31.0
+    speaker_d: float = 16.0
+    speaker_tab_t: float = 3.0  # tabs centred on the depth
+    speaker_hole_offset: float = 5.0  # hole centre from the body side
+    speaker_pilot: float = 2.1  # M2.5 self-tapping into plastic
+    speaker_post_dia: float = 6.5
 
 
 @dataclass(frozen=True)
@@ -203,10 +212,24 @@ def build_faceplate(p: Params, d: Dims) -> cq.Workplane:
     return plate
 
 
-def grill_points(p: Params, d: Dims, length: float) -> list[tuple[float, float]]:
-    half_x = d.vis_w / 2 - p.grill_margin
+def grill_window(p: Params, d: Dims, length: float) -> tuple[float, float]:
+    """Y extent of the perforated area in grill-panel coordinates."""
     y0 = p.lip_overlap + p.grill_margin
     y1 = length - (d.grill_y1 - d.face - d.grill_vis) - p.grill_margin
+    return y0, y1
+
+
+def speaker_posts(p: Params, d: Dims, length: float) -> list[tuple[float, float]]:
+    y0, y1 = grill_window(p, d, length)
+    x = p.speaker_w / 2 + p.speaker_hole_offset
+    return [(-x, (y0 + y1) / 2), (x, (y0 + y1) / 2)]
+
+
+def grill_points(p: Params, d: Dims, length: float) -> list[tuple[float, float]]:
+    half_x = d.vis_w / 2 - p.grill_margin
+    y0, y1 = grill_window(p, d, length)
+    posts = speaker_posts(p, d, length)
+    keep_out = p.speaker_post_dia / 2 + p.grill_hole / 2 + 0.4
     row_h = p.grill_pitch * math.sin(math.radians(60))
     rows = int((y1 - y0) // row_h) + 1
     y_start = (y0 + y1) / 2 - (rows - 1) * row_h / 2
@@ -215,7 +238,9 @@ def grill_points(p: Params, d: Dims, length: float) -> list[tuple[float, float]]
         offset = p.grill_pitch / 2 if row % 2 else 0.0
         cols = int((half_x - offset) // p.grill_pitch)
         for col in range(-cols - (1 if offset else 0), cols + 1):
-            points.append((col * p.grill_pitch + offset, y_start + row * row_h))
+            point = (col * p.grill_pitch + offset, y_start + row * row_h)
+            if all(math.dist(point, post) > keep_out for post in posts):
+                points.append(point)
     return points
 
 
@@ -223,7 +248,12 @@ def build_grill(p: Params, d: Dims) -> cq.Workplane:
     length = d.grill_y1 - d.grill_y0 - 2 * p.fit
     grill = panel_blank(p, d, length, [length / 2])
     holes = cq.Workplane("XY").pushPoints(grill_points(p, d, length)).circle(p.grill_hole / 2).extrude(p.panel_t)
-    return grill.cut(holes)
+    grill = grill.cut(holes)
+    post_top = p.panel_t + (p.speaker_d - p.speaker_tab_t) / 2
+    for x, y in speaker_posts(p, d, length):
+        grill = grill.union(cyl(p.speaker_post_dia, x, y, p.panel_t, post_top))
+        grill = grill.cut(cyl(p.speaker_pilot, x, y, p.panel_t + 0.5, post_top))
+    return grill
 
 
 def build_clamp(p: Params) -> cq.Workplane:
@@ -266,6 +296,10 @@ def report(p: Params, d: Dims) -> None:
     log.info(f"eye stack  clamp back {stack:.1f} mm behind shell front (depth {p.depth:.1f})")
     if stack + 1.6 > p.depth:
         log.warning("clamp screw heads will stand proud of the shell back; increase --depth")
+    speaker_back = p.lip_t + p.panel_t + p.speaker_d
+    log.info(f"speaker    back {speaker_back:.1f} mm behind shell front, posts {(p.speaker_d - p.speaker_tab_t) / 2:.1f} tall")
+    if speaker_back > p.depth:
+        log.warning("speaker will stand proud of the shell back; increase --depth")
 
 
 def export(parts: dict[str, cq.Workplane], out_dir: Path, suffix: str = "") -> None:
