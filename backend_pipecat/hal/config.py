@@ -7,7 +7,7 @@ Every knob HAL needs lives here so the rest of the package never touches
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
@@ -210,6 +210,9 @@ class HALConfig:
     # Directory of HAL film clips (*.wav) HAL can play via the play_hal_clip tool,
     # e.g. 'sorrydave' for "open the pod bay doors". Gitignored; deployed to the Pi.
     clips_dir: Path = PROJECT_ROOT / "assets" / "clips"
+    # True when this host has no HAL hardware of its own (a container serving a
+    # remote device such as the mini). Set by HAL_HEADLESS; see apply_headless.
+    headless: bool = False
 
     def validate(self) -> list[str]:
         """Return human-readable problems; empty list means the config is usable."""
@@ -223,6 +226,32 @@ class HALConfig:
         if self.tts.provider == "elevenlabs" and not (self.tts.elevenlabs_api_key and self.tts.elevenlabs_voice_id):
             problems.append("TTS_PROVIDER=elevenlabs requires ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID")
         return problems
+
+
+def apply_headless(config: HALConfig) -> HALConfig:
+    """Switch off everything that needs hardware attached to this host.
+
+    Headless HAL runs in a container and talks to a remote device that owns the
+    microphone, speaker and screen. So: no camera or face recognition, no local-mic
+    wake listener, no Hailo, no ALSA mixer, no USB display link. Echo-mute goes too,
+    because the remote device cancels its own echo and muting would kill barge-in.
+    These win over whatever a copied Pi ``.env`` says.
+    """
+    return replace(
+        config,
+        headless=True,
+        vision=replace(config.vision, enabled=False),
+        wake=replace(config.wake, enabled=False),
+        hailo=replace(config.hailo, enabled=False, vlm_enabled=False),
+        audio=replace(
+            config.audio,
+            input_device_index=None,
+            output_device_index=None,
+            echo_mute=False,
+            startup_volume=None,
+        ),
+        server=replace(config.server, display_serial_port="off"),
+    )
 
 
 def _optional_int(name: str) -> int | None:
@@ -360,6 +389,9 @@ def load_config(dotenv_path: Path | None = None) -> HALConfig:
         log_level=_env("LOG_LEVEL", "INFO"),
         clips_dir=_env_path("CLIPS_DIR", PROJECT_ROOT / "assets" / "clips"),
     )
+
+    if _env_bool("HAL_HEADLESS"):
+        config = apply_headless(config)
 
     for problem in config.validate():
         logger.warning(f"Config: {problem}")

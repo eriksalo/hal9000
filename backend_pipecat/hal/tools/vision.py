@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import anthropic
 from loguru import logger
 
 from hal.prompts import VISION_SYSTEM
-from hal.vision.camera import Camera
+
+if TYPE_CHECKING:
+    from hal.vision.camera import Camera
 
 
 class CameraAnalyzer:

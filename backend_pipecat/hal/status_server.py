@@ -33,7 +33,6 @@ from loguru import logger
 
 from hal.display_stream import TICK_SECS, DisplayStream
 from hal.eye_debug import ACTIONS, EyeDebugError, options, sanitize_eye_debug
-from hal.vision.camera import red_filter
 
 if TYPE_CHECKING:
     from hal.app import AppContext
@@ -417,6 +416,8 @@ async def _face_frame(request: web.Request) -> web.Response:
     if jpeg is None:
         return web.json_response({"error": "no frame"}, status=503)
     if request.query.get("red", "false").lower() == "true":
+        from hal.vision.camera import red_filter  # OpenCV; only reachable with a camera
+
         jpeg = red_filter(jpeg)
     return web.Response(body=jpeg, content_type="image/jpeg")
 
@@ -433,6 +434,7 @@ async def _status(request: web.Request) -> web.Response:
     ctx: AppContext = request.app["ctx"]
     payload = ctx.state.status_payload()
     payload["tracker"] = ctx.presence.tracker.debug_info() if ctx.presence else {}
+    payload["headless"] = ctx.config.headless
     payload["known_faces"] = ctx.recognizer.known_names() if ctx.recognizer else []
     payload["esp32"] = ctx.esp32_info()
     payload["services"] = ctx.service_profile_info()
@@ -553,7 +555,10 @@ async def _start(request: web.Request) -> web.Response:
     ctx: AppContext = request.app["ctx"]
     body = await request.json() if request.can_read_body else {}
     name = str(body.get("name", "")).strip() or ctx.config.default_person
-    started = await ctx.start_conversation(name)
+    try:
+        started = await ctx.start_conversation(name)
+    except RuntimeError as exc:  # headless with no device connected: nothing to talk through
+        return web.json_response({"status": "unavailable", "error": str(exc), "name": name}, status=503)
     return web.json_response({"status": "started" if started else "busy", "name": name})
 
 

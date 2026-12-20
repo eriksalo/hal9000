@@ -10,6 +10,7 @@ import asyncio
 import sys
 import time
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 import aiohttp
 import anthropic
@@ -23,13 +24,16 @@ from hal.memory.store import MemoryStore, slugify
 from hal.pipeline import HALSession, ServiceProfile, SessionDeps, SessionOpening
 from hal.services.volume import VolumeControl
 from hal.state import HALState
-from hal.vision.camera import Camera
-from hal.vision.faces import UNKNOWN, FaceRecognizer
+from hal.vision.faces import UNKNOWN
 from hal.vision.gaze import gaze_target
 from hal.display_serial import DisplaySerialLink
-from hal.vision.presence import PresenceMonitor
 from hal.vision.tracker import PresenceEvent
 from hal.wake import WakeWordListener, choose_wake_person
+
+if TYPE_CHECKING:  # camera stack (OpenCV, dlib) is imported only when vision is on
+    from hal.vision.camera import Camera
+    from hal.vision.faces import FaceRecognizer
+    from hal.vision.presence import PresenceMonitor
 
 TransportFactory = Callable[[], BaseTransport]
 
@@ -43,7 +47,9 @@ class AppContext:
     def __init__(self, config: HALConfig, *, transport_factory: TransportFactory | None = None, enable_vision: bool = True):
         self.config = config
         self.state = HALState()
-        self.volume = VolumeControl(card=config.audio.mixer_card, control=config.audio.mixer_control)
+        self.volume = VolumeControl(
+            card=config.audio.mixer_card, control=config.audio.mixer_control, enabled=not config.headless
+        )
         self.store = MemoryStore(config.memory.base_dir)
         self.anthropic = anthropic.AsyncAnthropic(api_key=config.llm.api_key)
         self.http: aiohttp.ClientSession | None = None
@@ -62,6 +68,10 @@ class AppContext:
         self.recognizer: FaceRecognizer | None = None
         self.presence: PresenceMonitor | None = None
         if enable_vision and config.vision.enabled:
+            from hal.vision.camera import Camera
+            from hal.vision.faces import FaceRecognizer
+            from hal.vision.presence import PresenceMonitor
+
             self.camera = Camera(config.vision)
             self.recognizer = FaceRecognizer(config.vision.face_database, tolerance=config.vision.face_tolerance)
             self.presence = PresenceMonitor(config.vision, camera=self.camera, recognizer=self.recognizer)

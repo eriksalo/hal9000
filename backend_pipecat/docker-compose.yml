@@ -1,0 +1,40 @@
+# HAL 9000 headless brain (for the mini) in a Proxmox container.
+#
+#   cp .env.example .env        # API keys; hardware settings in it are ignored when headless
+#   docker compose up -d --build
+#   docker compose --profile tunnel up -d    # once TUNNEL_TOKEN is in .env
+#
+# /data holds person memory, the mem0 store, film clips (/data/clips) and the
+# embedder model cache. Back it up.
+
+services:
+  hal:
+    build: .
+    image: hal-headless
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      HAL_HEADLESS: "true"
+      STATUS_PORT: "8080"
+      MEMORY_DIR: /data/memory
+      QDRANT_PATH: /data/memory/qdrant
+      CLIPS_DIR: /data/clips
+    volumes:
+      - ${HAL_DATA_DIR:-./data}:/data
+    ports:
+      # Dashboard and status API, for the LAN only. They have no authentication.
+      - "${HAL_BIND:-0.0.0.0}:8080:8080"
+
+  # Cloudflare Tunnel so the device can reach HAL from any network.
+  # Do NOT publish the whole of http://hal:8080 on a public hostname: that would
+  # put the unauthenticated dashboard on the internet. Route only the device
+  # endpoint's path, or put the hostname behind Cloudflare Access.
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    depends_on:
+      - hal

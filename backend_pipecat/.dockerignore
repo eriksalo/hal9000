@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+data/
+**/__pycache__/
+.pytest_cache/
+tests/
+evals/
+deploy/
+systemd/
+scripts/
+*.service

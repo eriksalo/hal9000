@@ -1,0 +1,19 @@
+# HAL 9000 headless (container) requirements: the brain only, for a remote device.
+# No local audio, camera, face recognition, Hailo, or local STT/TTS fallbacks.
+# The Dockerfile installs CPU-only torch first so sentence-transformers does not pull CUDA.
+# Python >= 3.11
+
+pipecat-ai[anthropic,deepgram,cartesia,elevenlabs,silero,mem0]>=1.14.0,<2.0
+anthropic>=1.17.0,<2.0
+
+# Semantic memory (mem0 OSS, local Qdrant + sentence-transformers)
+mem0ai>=2.2
+qdrant-client>=1.12
+sentence-transformers>=3.0
+
+numpy>=1.26
+tzdata>=2024.1
+python-dotenv>=1.0
+loguru>=0.7
+aiohttp>=3.9
+ddgs>=9.0                               # DuckDuckGo fallback for web_search

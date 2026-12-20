@@ -161,6 +161,27 @@ Requires HailoRT ≥ 5.2.0 and hailo-apps checked out at `HAILO_APPS_PATH` (defa
 Set `HAILO_ENABLED=true` to use the NPU as the offline fallback (and `STT_PROVIDER=hailo`
 to use it as the primary ears). hailo-ollama must be running for the offline brain.
 
+## Headless (container brain for the mini)
+
+`hal_headless.py` runs the same brain on a host with no HAL hardware: no camera or
+face recognition, no local-mic wake word, no Hailo, no ALSA volume, no USB display
+link, no echo-mute. `HAL_HEADLESS=true` forces those off whatever else `.env` says.
+It is meant for a Proxmox container serving a remote device (the mini) that owns
+the microphone, speaker and screen.
+
+```bash
+cp .env.example .env                      # API keys
+docker compose up -d --build              # dashboard on :8080, data in ./data
+docker compose --profile tunnel up -d     # adds cloudflared once TUNNEL_TOKEN is set
+```
+
+- Dependencies are `requirements-headless.txt` (no OpenCV, dlib, PyAudio or local STT/TTS).
+- `/data` holds person memory, the mem0 store, film clips (`/data/clips`) and the embedder cache.
+- The dashboard has no authentication. Keep it on the LAN; never route a public
+  tunnel hostname at the whole of port 8080.
+- Until the device transport is added, nothing can start a conversation:
+  `POST /api/hal/start` answers 503.
+
 ## Legacy
 
 `backend/` (Flask + Vosk + hand-rolled state machine) and `frontend_pipecat/` (Daily.co

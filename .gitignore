@@ -69,3 +69,6 @@ memory/
 
 # Face recognition database — biometric encodings, device-local, never commit
 face_database.json
+
+# Headless container data (memory, clips, model cache)
+backend_pipecat/data/

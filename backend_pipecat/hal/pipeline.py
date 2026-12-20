@@ -15,7 +15,7 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import aiohttp
 import anthropic
@@ -59,9 +59,11 @@ from hal.state import HALState
 from hal.tools.registry import HALToolbox
 from hal.tools.search import WebSearcher
 from hal.tools.vision import CameraAnalyzer
-from hal.vision.camera import Camera
 from hal.turn_activity import TurnActivity
 from hal.vision.faces import UNKNOWN
+
+if TYPE_CHECKING:  # type only: keeps OpenCV out of hosts without a camera
+    from hal.vision.camera import Camera
 
 # One calm check-in after a long silence, then HAL closes the conversation quietly.
 MAX_IDLE_NUDGES = 1

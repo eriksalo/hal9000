@@ -40,10 +40,12 @@ def _detect_card() -> str | None:
 class VolumeControl:
     """Get/set the speaker volume as a 0-100 percentage via ``amixer``."""
 
-    def __init__(self, card: str = "", control: str = "PCM") -> None:
-        self._card = card or _detect_card()
+    def __init__(self, card: str = "", control: str = "PCM", *, enabled: bool = True) -> None:
+        self._card = (card or _detect_card()) if enabled else None
         self._control = control or "PCM"
-        if self._card is None:
+        if not enabled:
+            logger.info("VolumeControl: disabled (headless; the remote device owns its volume)")
+        elif self._card is None:
             logger.info("VolumeControl: no ReSpeaker mixer found; volume control disabled")
         else:
             logger.info(f"VolumeControl: card {self._card} control '{self._control}'")
