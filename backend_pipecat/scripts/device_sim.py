@@ -5,8 +5,8 @@ Does what the firmware does: asks the OTA endpoint for its settings (pairing
 first if HAL does not know it), opens the WebSocket, and talks. "Talking" is
 playing a WAV file as the microphone.
 
-    python scripts/device_sim.py --server http://10.0.0.202:8090 \\
-        --dashboard http://10.0.0.202:8080 --wav question.wav --save-reply reply.wav
+    python scripts/device_sim.py --server http://hal-host:8090 \\
+        --dashboard http://hal-host:8080 --wav question.wav --save-reply reply.wav
 
 With --dashboard the pairing code is approved automatically; without it the code
 is printed for you to type into the dashboard. Needs aiohttp and av.
@@ -172,7 +172,7 @@ async def run(args: argparse.Namespace) -> int:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--server", required=True, help="device endpoint base URL, e.g. http://10.0.0.202:8090")
+    parser.add_argument("--server", required=True, help="device endpoint base URL, e.g. http://hal-host:8090")
     parser.add_argument("--dashboard", help="dashboard base URL; if given, pairing is approved automatically")
     parser.add_argument("--device-id", default="02:00:00:00:51:01", help="pretend MAC address")
     parser.add_argument("--wav", help="audio file to speak to HAL after its opening line")
