@@ -16,8 +16,9 @@ import numpy as np
 from loguru import logger
 
 # Movie dialogue sits well below Cartesia's TTS level, so peak-normalise each clip
-# to near full scale — otherwise clips play noticeably quieter than HAL's own voice.
-_PEAK_TARGET = 0.97
+# to a common level. Full scale (0.97) played a little louder than HAL's own voice;
+# 0.65 is about 3.5 dB below that.
+_PEAK_TARGET = 0.65
 
 
 # What each film clip says, for the transcript and HAL's own record of the conversation.
