@@ -93,6 +93,7 @@ class Params:
     speaker_hole_offset: float = 5.0  # hole centre from the body side
     speaker_pilot: float = 2.1  # M2.5 self-tapping into plastic
     speaker_post_dia: float = 6.5
+    speaker_gap: float = 0.2  # speaker front to grill back
 
     # Backplate: caps the shell back, tabs snap into a second groove.
     back_t: float = 1.6
@@ -196,7 +197,35 @@ def build_shell(p: Params, d: Dims) -> cq.Workplane:
     shell = shell.cut(box(x_out, x_in, notch_y0, notch_y0 + p.usb_notch_w, p.depth - p.usb_notch_d, p.depth))
     # wiring pass-through under the divider on the cable side, for USB and speaker leads
     pass_x = p.usb_side * 28.0
-    return shell.cut(box(pass_x - 5.0, pass_x + 5.0, d.grill_y1 - p.ledge, d.face_y0 + p.ledge, p.depth - 6.0, p.depth))
+    shell = shell.cut(box(pass_x - 5.0, pass_x + 5.0, d.grill_y1 - p.ledge, d.face_y0 + p.ledge, p.depth - 6.0, p.depth))
+    return shell.union(speaker_mounts(p, d))
+
+
+def speaker_tab_back_z(p: Params) -> float:
+    """Rear face of the speaker tabs, behind the shell front, with the speaker against the grill."""
+    return p.recess + p.panel_t + (p.speaker_d + p.speaker_tab_t) / 2
+
+
+def speaker_holes(p: Params, d: Dims) -> list[tuple[float, float]]:
+    """Speaker screw centres in shell coordinates; speaker centred in the grill bay."""
+    x = p.speaker_w / 2 + p.speaker_hole_offset
+    y = (d.grill_y0 + d.grill_y1) / 2
+    return [(-x, y), (x, y)]
+
+
+def speaker_mounts(p: Params, d: Dims) -> cq.Workplane:
+    """Two ribs rising from the shell's bottom wall behind the speaker tabs.
+
+    They run to the back edge, so they print flat on the bed. Screws go in from the front.
+    """
+    z0 = speaker_tab_back_z(p) + p.speaker_gap
+    y_wall = p.trim + p.ledge - 0.5  # overlap into the bottom wall
+    half = p.speaker_post_dia / 2
+    mounts = cq.Workplane("XY")
+    for x, y in speaker_holes(p, d):
+        rib = box(x - half, x + half, y_wall, y, z0, p.depth).union(cyl(p.speaker_post_dia, x, y, z0, p.depth))
+        mounts = mounts.add(rib.cut(cyl(p.speaker_pilot, x, y, z0, p.depth)))
+    return mounts.combine()
 
 
 def snap_tab(p: Params, x_edge: float, side: int, y_mid: float, z_base: float, bump_z: float) -> cq.Workplane:
@@ -247,17 +276,9 @@ def grill_window(p: Params, d: Dims, length: float) -> tuple[float, float]:
     return inset, length - inset
 
 
-def speaker_posts(p: Params, d: Dims, length: float) -> list[tuple[float, float]]:
-    y0, y1 = grill_window(p, d, length)
-    x = p.speaker_w / 2 + p.speaker_hole_offset
-    return [(-x, (y0 + y1) / 2), (x, (y0 + y1) / 2)]
-
-
 def grill_points(p: Params, d: Dims, length: float) -> list[tuple[float, float]]:
     half_x = d.panel_w / 2 - p.ledge - p.grill_margin
     y0, y1 = grill_window(p, d, length)
-    posts = speaker_posts(p, d, length)
-    keep_out = p.speaker_post_dia / 2 + p.grill_hole / 2 + 0.4
     row_h = p.grill_pitch * math.sin(math.radians(60))
     rows = int((y1 - y0) // row_h) + 1
     y_start = (y0 + y1) / 2 - (rows - 1) * row_h / 2
@@ -266,9 +287,7 @@ def grill_points(p: Params, d: Dims, length: float) -> list[tuple[float, float]]
         offset = p.grill_pitch / 2 if row % 2 else 0.0
         cols = int((half_x - offset) // p.grill_pitch)
         for col in range(-cols - (1 if offset else 0), cols + 1):
-            point = (col * p.grill_pitch + offset, y_start + row * row_h)
-            if all(math.dist(point, post) > keep_out for post in posts):
-                points.append(point)
+            points.append((col * p.grill_pitch + offset, y_start + row * row_h))
     return points
 
 
@@ -276,12 +295,7 @@ def build_grill(p: Params, d: Dims) -> cq.Workplane:
     length = d.grill_y1 - d.grill_y0 - 2 * p.fit
     grill = panel_blank(p, d, length, [length / 2])
     holes = cq.Workplane("XY").pushPoints(grill_points(p, d, length)).circle(p.grill_hole / 2).extrude(p.panel_t)
-    grill = grill.cut(holes)
-    post_top = p.panel_t + (p.speaker_d - p.speaker_tab_t) / 2
-    for x, y in speaker_posts(p, d, length):
-        grill = grill.union(cyl(p.speaker_post_dia, x, y, p.panel_t, post_top))
-        grill = grill.cut(cyl(p.speaker_pilot, x, y, p.panel_t + 0.5, post_top))
-    return grill
+    return grill.cut(holes)
 
 
 def build_clamp(p: Params) -> cq.Workplane:
@@ -371,8 +385,9 @@ def report(p: Params, d: Dims) -> None:
     log.info(f"eye stack  clamp back {stack:.1f} mm behind shell front (depth {p.depth:.1f})")
     if stack + 1.6 > p.depth:
         log.warning("clamp screw heads will stand proud of the shell back; increase --depth")
-    speaker_back = p.recess + p.panel_t + p.speaker_d
-    log.info(f"speaker    back {speaker_back:.1f} mm behind shell front, posts {(p.speaker_d - p.speaker_tab_t) / 2:.1f} tall")
+    speaker_back = p.recess + p.panel_t + p.speaker_gap + p.speaker_d
+    mount_z = speaker_tab_back_z(p) + p.speaker_gap
+    log.info(f"speaker    back {speaker_back:.1f} mm behind shell front, shell ribs z {mount_z:.1f}..{p.depth:.1f}")
     if speaker_back > p.depth:
         log.warning("speaker will stand proud of the shell back; increase --depth")
 
