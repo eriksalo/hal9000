@@ -5,8 +5,13 @@ Runs in a container (see Dockerfile / docker-compose.yml) and serves a remote
 device that owns the microphone, speaker and screen. No camera, no local-mic
 wake word, no ALSA, no Hailo, no USB display link.
 
-Serves the status API and dashboard. Conversations need a transport from a
-connected device; until one is attached, /api/hal/start answers 503.
+Serves two listeners:
+
+    STATUS_PORT  dashboard and status API (LAN only; no authentication)
+    DEVICE_PORT  ws://.../xiaozhi/v1/ for devices (bearer DEVICE_TOKEN); this is
+                 the only port a public tunnel should reach
+
+A conversation starts when a device connects and ends when either side hangs up.
 """
 
 from __future__ import annotations
@@ -36,6 +41,13 @@ async def main() -> None:
     ctx = AppContext(config, enable_vision=False)
     await ctx.start()
     server = await start_status_server(ctx, config.server.host, config.server.status_port)
+    device_server = None
+    if config.server.device_token:
+        from hal.device.server import start_device_server
+
+        device_server = await start_device_server(ctx, config.server.host, config.server.device_port)
+    else:
+        logger.warning("DEVICE_TOKEN is not set; the device endpoint is not being served")
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -50,6 +62,8 @@ async def main() -> None:
         await stop.wait()
     finally:
         await ctx.stop()
+        if device_server:
+            await device_server.cleanup()
         await server.cleanup()
 
 

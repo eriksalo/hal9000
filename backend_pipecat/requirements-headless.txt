@@ -3,7 +3,7 @@
 # The Dockerfile installs CPU-only torch first so sentence-transformers does not pull CUDA.
 # Python >= 3.11
 
-pipecat-ai[anthropic,deepgram,cartesia,elevenlabs,silero,mem0]>=1.14.0,<2.0
+pipecat-ai[anthropic,deepgram,cartesia,elevenlabs,silero,mem0]>=1.19.0,<2.0   # 1.19: write_frame carries bot speaking frames
 anthropic>=1.17.0,<2.0
 
 # Semantic memory (mem0 OSS, local Qdrant + sentence-transformers)
@@ -11,6 +11,7 @@ mem0ai>=2.2
 qdrant-client>=1.12
 sentence-transformers>=3.0
 
+av>=14.0                                # Opus for the device link (bundles libopus)
 numpy>=1.26
 tzdata>=2024.1
 python-dotenv>=1.0

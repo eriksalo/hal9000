@@ -175,12 +175,16 @@ docker compose up -d --build              # dashboard on :8080, data in ./data
 docker compose --profile tunnel up -d     # adds cloudflared once TUNNEL_TOKEN is set
 ```
 
-- Dependencies are `requirements-headless.txt` (no OpenCV, dlib, PyAudio or local STT/TTS).
+- Dependencies are `requirements-headless.txt` (no OpenCV, dlib, PyAudio or local STT/TTS; Pipecat >= 1.19).
 - `/data` holds person memory, the mem0 store, film clips (`/data/clips`) and the embedder cache.
 - The dashboard has no authentication. Keep it on the LAN; never route a public
   tunnel hostname at the whole of port 8080.
-- Until the device transport is added, nothing can start a conversation:
-  `POST /api/hal/start` answers 503.
+- Devices connect to `ws://<host>:8090/xiaozhi/v1/` with `Authorization: Bearer <DEVICE_TOKEN>`
+  and speak the xiaozhi-esp32 WebSocket protocol (`hal/device/`). One connection is one
+  conversation, with `PERSON_NAME`. With no `DEVICE_TOKEN` the endpoint is not served.
+- The tunnel's public hostname must point at port 8090 only.
+- Firmware that sends `features.hal_eye: true` in its hello also receives the eye stream
+  (`hal/display_stream.py` messages wrapped as `{"type": "hal_eye", "payload": {...}}`).
 
 ## Legacy
 

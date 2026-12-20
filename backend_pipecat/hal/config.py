@@ -190,6 +190,10 @@ class ServerConfig:
     host: str = "0.0.0.0"
     # USB serial link to the eye display: "auto" (find it), "off", or a device path.
     display_serial_port: str = "auto"
+    # Headless only: where remote devices (the mini) connect, on its own port so a
+    # public tunnel never reaches the dashboard. No token = endpoint not served.
+    device_port: int = 8090
+    device_token: str = ""
 
 
 @dataclass(frozen=True)
@@ -373,6 +377,8 @@ def load_config(dotenv_path: Path | None = None) -> HALConfig:
             webrtc_port=_env_int("WEBRTC_PORT", 7860),
             host=_env("SERVER_HOST", "0.0.0.0"),
             display_serial_port=_env("DISPLAY_SERIAL_PORT", "auto"),
+            device_port=_env_int("DEVICE_PORT", 8090),
+            device_token=_env("DEVICE_TOKEN"),
         ),
         wake=WakeConfig(
             enabled=_env_bool("WAKE_ENABLED", True),

@@ -16,6 +16,7 @@ services:
     environment:
       HAL_HEADLESS: "true"
       STATUS_PORT: "8080"
+      DEVICE_PORT: "8090"
       MEMORY_DIR: /data/memory
       QDRANT_PATH: /data/memory/qdrant
       CLIPS_DIR: /data/clips
@@ -24,11 +25,12 @@ services:
     ports:
       # Dashboard and status API, for the LAN only. They have no authentication.
       - "${HAL_BIND:-0.0.0.0}:8080:8080"
+      # Device endpoint (bearer DEVICE_TOKEN), for devices on the LAN.
+      - "${HAL_BIND:-0.0.0.0}:8090:8090"
 
   # Cloudflare Tunnel so the device can reach HAL from any network.
-  # Do NOT publish the whole of http://hal:8080 on a public hostname: that would
-  # put the unauthenticated dashboard on the internet. Route only the device
-  # endpoint's path, or put the hostname behind Cloudflare Access.
+  # Point the tunnel's public hostname at http://hal:8090 (the device endpoint).
+  # Never at :8080: that would put the unauthenticated dashboard on the internet.
   cloudflared:
     image: cloudflare/cloudflared:latest
     profiles: ["tunnel"]

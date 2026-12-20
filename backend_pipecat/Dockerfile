@@ -5,6 +5,7 @@ ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     HAL_HEADLESS=true \
     STATUS_PORT=8080 \
+    DEVICE_PORT=8090 \
     MEMORY_DIR=/data/memory \
     QDRANT_PATH=/data/memory/qdrant \
     CLIPS_DIR=/data/clips \
@@ -22,7 +23,7 @@ COPY . .
 RUN useradd --uid 1000 --create-home hal && mkdir -p /data && chown hal:hal /data
 USER hal
 VOLUME /data
-EXPOSE 8080
+EXPOSE 8080 8090
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/hal/status', timeout=3)"
