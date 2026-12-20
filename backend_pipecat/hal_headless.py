@@ -8,8 +8,9 @@ wake word, no ALSA, no Hailo, no USB display link.
 Serves two listeners:
 
     STATUS_PORT  dashboard and status API (LAN only; no authentication)
-    DEVICE_PORT  ws://.../xiaozhi/v1/ for devices (bearer DEVICE_TOKEN); this is
-                 the only port a public tunnel should reach
+    DEVICE_PORT  for devices: POST /xiaozhi/ota/ (configuration and pairing) and
+                 ws://.../xiaozhi/v1/ (bearer DEVICE_TOKEN); this is the only port
+                 a public tunnel should reach
 
 A conversation starts when a device connects and ends when either side hangs up.
 """
@@ -43,8 +44,10 @@ async def main() -> None:
     server = await start_status_server(ctx, config.server.host, config.server.status_port)
     device_server = None
     if config.server.device_token:
+        from hal.device.registry import DeviceRegistry
         from hal.device.server import start_device_server
 
+        ctx.devices = DeviceRegistry(config.memory.base_dir / "devices.json", preapproved=config.server.device_ids)
         device_server = await start_device_server(ctx, config.server.host, config.server.device_port)
     else:
         logger.warning("DEVICE_TOKEN is not set; the device endpoint is not being served")

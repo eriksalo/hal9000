@@ -1,6 +1,11 @@
 """The WebSocket endpoint devices connect to, on its own port.
 
-    GET /xiaozhi/v1/   (WebSocket; ``Authorization: Bearer <DEVICE_TOKEN>``)
+    POST /xiaozhi/ota/           configuration: the WebSocket URL and token for an
+                                 approved device, a pairing code for an unknown one
+    POST /xiaozhi/ota/activate   202 while a pairing waits for approval, 200 once approved
+    GET  /xiaozhi/v1/            WebSocket; ``Authorization: Bearer <DEVICE_TOKEN>``
+
+A new device is approved by typing the code it shows into the LAN dashboard.
 
 It is separate from the status server so a public tunnel can be pointed at this
 port alone: the dashboard and status API never share a listener with it.
@@ -17,15 +22,21 @@ import contextlib
 import json
 import time
 import uuid
+from datetime import datetime
 from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo
 
 from aiohttp import WSMsgType, web
 from loguru import logger
 
 from hal.device.protocol import (
     DeviceHello,
+    board_name_of,
     emotion_message,
     eye_message,
+    firmware_version_of,
+    ota_config,
+    ota_pairing,
     output_sample_rate,
     parse_hello,
     server_hello,
@@ -41,6 +52,7 @@ if TYPE_CHECKING:
     from hal.app import AppContext
 
 DEVICE_PATH = "/xiaozhi/v1/"
+OTA_PATH = "/xiaozhi/ota/"
 HELLO_TIMEOUT_SECS = 10.0
 # The firmware treats the channel as dead after 120 s without a message from the
 # server, and Cloudflare drops a socket idle for 100 s. Stay well inside both.
@@ -54,8 +66,70 @@ CLOSE_TRY_AGAIN_LATER = 1013
 def create_device_app(ctx: "AppContext") -> web.Application:
     app = web.Application()
     app["ctx"] = ctx
-    app.add_routes([web.get(DEVICE_PATH, _device_ws), web.get(DEVICE_PATH.rstrip("/"), _device_ws)])
+    app.add_routes(
+        [
+            web.get(DEVICE_PATH, _device_ws),
+            web.get(DEVICE_PATH.rstrip("/"), _device_ws),
+            web.post(OTA_PATH, _ota),
+            web.post(OTA_PATH.rstrip("/"), _ota),
+            web.post(OTA_PATH + "activate", _ota_activate),
+        ]
+    )
     return app
+
+
+def websocket_url(request: web.Request, configured: str) -> str:
+    """The URL a device should connect to: configured, or the way it reached us."""
+    if configured:
+        return configured
+    secure = request.headers.get("X-Forwarded-Proto", request.scheme).split(",")[0].strip() == "https"
+    return f"{'wss' if secure else 'ws'}://{request.host}{DEVICE_PATH}"
+
+
+def _timezone_offset_mins(timezone: str) -> int:
+    try:
+        offset = datetime.now(ZoneInfo(timezone)).utcoffset()
+    except Exception:
+        offset = None
+    return int(offset.total_seconds() // 60) if offset else 0
+
+
+async def _ota(request: web.Request) -> web.Response:
+    """Configuration for an approved device; a pairing code for anyone else."""
+    ctx: AppContext = request.app["ctx"]
+    config = ctx.config
+    devices = ctx.devices
+    device_id = request.headers.get("Device-Id")
+    if devices is None or not device_id:
+        return web.json_response({"error": "Device-Id required"}, status=400)
+    try:
+        body = await request.json()
+    except ValueError:
+        body = {}
+    common = {
+        "now_ms": int(time.time() * 1000),
+        "timezone_offset_mins": _timezone_offset_mins(config.timezone),
+        "firmware_version": firmware_version_of(body),
+    }
+    if devices.is_approved(device_id):
+        url = websocket_url(request, config.server.device_public_url)
+        return web.json_response(ota_config(websocket_url=url, token=config.server.device_token, **common))
+    pairing = devices.pairing_for(device_id, board=board_name_of(body))
+    if pairing is None:
+        return web.json_response({"error": "cannot pair right now"}, status=503)
+    return web.json_response(ota_pairing(code=pairing.code, challenge=pairing.challenge, **common))
+
+
+async def _ota_activate(request: web.Request) -> web.Response:
+    """The device polls this while it shows its pairing code."""
+    ctx: AppContext = request.app["ctx"]
+    devices = ctx.devices
+    device_id = request.headers.get("Device-Id")
+    if devices is None or not device_id:
+        return web.json_response({"error": "Device-Id required"}, status=400)
+    if devices.is_approved(device_id):
+        return web.json_response({"message": "Device activated"})
+    return web.json_response({"message": "Waiting for approval on the HAL dashboard"}, status=202)
 
 
 async def start_device_server(ctx: "AppContext", host: str, port: int) -> web.AppRunner:
@@ -84,6 +158,9 @@ async def _device_ws(request: web.Request) -> web.StreamResponse:
         return web.Response(status=401, text="unauthorized")
 
     device_id = request.headers.get("Device-Id", "unknown")
+    if ctx.devices is not None and not ctx.devices.is_approved(device_id):
+        logger.warning(f"Device {device_id} has the token but is not approved; rejected")
+        return web.Response(status=403, text="device not approved")
     ws = web.WebSocketResponse(max_msg_size=MAX_MESSAGE_BYTES)
     await ws.prepare(request)
 

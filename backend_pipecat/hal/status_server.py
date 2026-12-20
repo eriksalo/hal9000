@@ -16,6 +16,9 @@ Endpoints (compatible with the firmware in ``esp32_display/``):
     POST /api/hal/eye    {...}          -> replace the eye debug overrides (hal/eye_debug.py); {} = normal
     POST /api/hal/eye/action {"name": "blink"|"focus"|"accent"} -> one-shot on the eye
     POST /api/hal/register {"name": ...}-> register the last unknown face under a name
+    GET  /api/hal/devices               -> paired devices and devices waiting to pair (headless)
+    POST /api/hal/devices/approve {"code": ...} -> pair the device showing that code
+    POST /api/hal/devices/forget {"device_id": ...} -> unpair a device
     POST /api/hal/start  {"name": ...}  -> start a conversation manually
     POST /api/hal/end                   -> end the active conversation
 """
@@ -173,6 +176,18 @@ DASHBOARD_HTML = r"""<!doctype html>
     <div class="people" id="people"><div class="empty">loading&hellip;</div></div>
   </div>
 
+  <div class="panel people-panel" id="devpanel" style="display:none">
+    <div class="people-head">
+      <h2 style="margin:0">Devices</h2>
+      <span>
+        <input id="pairCode" placeholder="code shown on the device" inputmode="numeric" style="width:190px"
+               onkeydown="if(event.key==='Enter')pairDevice()">
+        <button onclick="pairDevice()">Pair</button>
+      </span>
+    </div>
+    <div class="people" id="devices"><div class="empty">loading&hellip;</div></div>
+  </div>
+
   <div class="panel eyedbg-panel">
     <h2 style="margin:0">Eye</h2>
     <div class="eyebtns">
@@ -280,6 +295,47 @@ async function renPerson(name){
   await post('/api/hal/rename', {old:name, new:t});
 }
 
+// ---- Devices (headless only) -------------------------------------------
+async function loadDevices(){
+  try {
+    const d=await (await fetch('/api/hal/devices',{cache:'no-store'})).json();
+    $('devpanel').style.display = d.enabled ? '' : 'none';
+    if(!d.enabled) return;
+    const box=$('devices'); box.innerHTML='';
+    if(!d.approved.length && !d.pending.length){ box.innerHTML='<div class="empty">No devices yet. Point a device at this server and it will show a pairing code.</div>'; return; }
+    for(const p of d.pending){
+      const row=document.createElement('div'); row.className='person';
+      const nm=document.createElement('div'); nm.className='pname'; nm.textContent=p.device_id; row.appendChild(nm);
+      const meta=document.createElement('div'); meta.className='meta'; meta.textContent=(p.board||'unknown board')+'  •  waiting '+p.waiting_secs+' s'; row.appendChild(meta);
+      row.appendChild(badge('', 'wants to pair', '#f0a020'));
+      box.appendChild(row);
+    }
+    for(const a of d.approved){
+      const row=document.createElement('div'); row.className='person';
+      const nm=document.createElement('div'); nm.className='pname'; nm.textContent=a.device_id; row.appendChild(nm);
+      const meta=document.createElement('div'); meta.className='meta'; meta.textContent=a.board||''; row.appendChild(meta);
+      row.appendChild(badge('', 'paired', '#39d353'));
+      const del=document.createElement('button'); del.className='btn-del'; del.textContent='Forget';
+      del.onclick=()=>forgetDevice(a.device_id); row.appendChild(del);
+      box.appendChild(row);
+    }
+  } catch(e){}
+}
+async function pairDevice(){
+  const code=$('pairCode').value.trim(); if(!code) return;
+  const r=await fetch('/api/hal/devices/approve',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code})});
+  const d=await r.json();
+  flash(r.ok ? 'Paired '+d.device_id : (d.error||'pairing failed'));
+  if(r.ok) $('pairCode').value='';
+  loadDevices();
+}
+async function forgetDevice(id){
+  if(!confirm('Forget device '+id+'?\n\nIt will have to be paired again.')) return;
+  await fetch('/api/hal/devices/forget',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({device_id:id})});
+  loadDevices();
+}
+loadDevices(); setInterval(loadDevices, 5000);
+
 // ---- Eye ---------------------------------------------------------------
 const EYE_PRESETS = {
   normal: {},
@@ -347,6 +403,9 @@ def create_status_app(ctx: "AppContext") -> web.Application:
             web.post("/api/hal/eye", _eye_set),
             web.post("/api/hal/eye/action", _eye_action),
             web.post("/api/hal/register", _register),
+            web.get("/api/hal/devices", _devices),
+            web.post("/api/hal/devices/approve", _device_approve),
+            web.post("/api/hal/devices/forget", _device_forget),
             web.post("/api/hal/start", _start),
             web.post("/api/hal/end", _end),
         ]
@@ -549,6 +608,34 @@ async def _register(request: web.Request) -> web.Response:
     if not ctx.register_last_unknown_face(name):
         return web.json_response({"error": "no unknown face seen recently"}, status=409)
     return web.json_response({"status": "registered", "name": name})
+
+
+async def _devices(request: web.Request) -> web.Response:
+    ctx: AppContext = request.app["ctx"]
+    if ctx.devices is None:
+        return web.json_response({"enabled": False, "approved": [], "pending": []})
+    return web.json_response({"enabled": True, "approved": ctx.devices.approved(), "pending": ctx.devices.pending()})
+
+
+async def _device_approve(request: web.Request) -> web.Response:
+    """Pair the device that is showing this code."""
+    ctx: AppContext = request.app["ctx"]
+    if ctx.devices is None:
+        return web.json_response({"error": "no device endpoint on this HAL"}, status=404)
+    code = str((await request.json()).get("code", "")).strip()
+    device_id = ctx.devices.approve_code(code) if code else None
+    if device_id is None:
+        return web.json_response({"error": "no device is showing that code"}, status=404)
+    return web.json_response({"ok": True, "device_id": device_id})
+
+
+async def _device_forget(request: web.Request) -> web.Response:
+    ctx: AppContext = request.app["ctx"]
+    if ctx.devices is None:
+        return web.json_response({"error": "no device endpoint on this HAL"}, status=404)
+    device_id = str((await request.json()).get("device_id", "")).strip()
+    removed = ctx.devices.forget(device_id) if device_id else False
+    return web.json_response({"ok": removed, "device_id": device_id}, status=200 if removed else 404)
 
 
 async def _start(request: web.Request) -> web.Response:

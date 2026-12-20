@@ -194,6 +194,11 @@ class ServerConfig:
     # public tunnel never reaches the dashboard. No token = endpoint not served.
     device_port: int = 8090
     device_token: str = ""
+    # Device ids (MACs) approved without pairing; normally empty, devices pair by code.
+    device_ids: tuple[str, ...] = ()
+    # The ws(s):// URL devices are told to connect to. Empty = derive it from the
+    # address the device reached the OTA endpoint on (right for LAN and for a tunnel).
+    device_public_url: str = ""
 
 
 @dataclass(frozen=True)
@@ -379,6 +384,8 @@ def load_config(dotenv_path: Path | None = None) -> HALConfig:
             display_serial_port=_env("DISPLAY_SERIAL_PORT", "auto"),
             device_port=_env_int("DEVICE_PORT", 8090),
             device_token=_env("DEVICE_TOKEN"),
+            device_ids=tuple(d.strip() for d in _env("DEVICE_IDS").split(",") if d.strip()),
+            device_public_url=_env("DEVICE_PUBLIC_URL"),
         ),
         wake=WakeConfig(
             enabled=_env_bool("WAKE_ENABLED", True),

@@ -34,7 +34,8 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor  #
 
 from hal.config import HALConfig, LLMConfig, ServerConfig, apply_headless  # noqa: E402
 from hal.device.opus import OpusDecoder, OpusEncoder  # noqa: E402
-from hal.device.server import DEVICE_PATH, start_device_server  # noqa: E402
+from hal.device.registry import DeviceRegistry  # noqa: E402
+from hal.device.server import DEVICE_PATH, OTA_PATH, start_device_server  # noqa: E402
 from hal.state import HALState  # noqa: E402
 
 TOKEN = "test-token"
@@ -101,7 +102,8 @@ class FakeSession:
 class FakeContext:
     """The slice of AppContext the device server uses."""
 
-    def __init__(self) -> None:
+    def __init__(self, registry_path) -> None:
+        self.devices = DeviceRegistry(registry_path)
         base = HALConfig(llm=LLMConfig(api_key="sk-test"), server=ServerConfig(device_token=TOKEN), default_person="Erik")
         self.config = apply_headless(base)
         self.state = HALState()
@@ -200,11 +202,39 @@ async def _wait_closed(ws: aiohttp.ClientWebSocketResponse, timeout: float = 10.
     raise AssertionError("socket was not closed")
 
 
-async def _scenario() -> None:
-    ctx = FakeContext()
+async def _pair(http: aiohttp.ClientSession, base: str, ctx: FakeContext, device_id: str) -> None:
+    """Walk an unknown device through pairing, as the firmware does at boot."""
+    headers = {"Device-Id": device_id, "Client-Id": "11111111-2222-4333-8444-555555555555"}
+    body = {"application": {"version": "2.5.4"}, "board": {"name": "esp32-s3-touch-amoled-1.75"}}
+    async with http.post(base + OTA_PATH, headers=headers, json=body) as response:
+        offer = await response.json()
+    assert "websocket" not in offer, "an unknown device must not be given the token"
+    code = offer["activation"]["code"]
+    assert len(code) == 6 and code.isdigit() and code in offer["activation"]["message"]
+    assert offer["firmware"] == {"version": "2.5.4", "url": ""}
+    async with http.post(base + OTA_PATH + "activate", headers=headers, json={}) as response:
+        assert response.status == 202
+    assert [p["device_id"] for p in ctx.devices.pending()] == [device_id.lower()]
+    assert "code" not in ctx.devices.pending()[0]
+
+    assert ctx.devices.approve_code("000000" if code != "000000" else "111111") is None
+    assert ctx.devices.approve_code(code) == device_id.lower()
+
+    async with http.post(base + OTA_PATH + "activate", headers=headers, json={}) as response:
+        assert response.status == 200
+    async with http.post(base + OTA_PATH, headers=headers, json=body) as response:
+        settings = await response.json()
+    assert "activation" not in settings and "mqtt" not in settings
+    assert settings["websocket"] == {"url": base.replace("http://", "ws://") + DEVICE_PATH, "token": TOKEN}
+    assert settings["server_time"]["timestamp"] > 1_700_000_000_000
+
+
+async def _scenario(registry_path) -> None:
+    ctx = FakeContext(registry_path)
     runner = await start_device_server(ctx, "127.0.0.1", 0)
     port = runner.addresses[0][1]
-    url = f"http://127.0.0.1:{port}{DEVICE_PATH}"
+    base = f"http://127.0.0.1:{port}"
+    url = base + DEVICE_PATH
     auth = {"Authorization": f"Bearer {TOKEN}", "Protocol-Version": "1", "Device-Id": "aa:bb:cc:dd:ee:ff"}
     try:
         async with aiohttp.ClientSession() as http:
@@ -214,6 +244,13 @@ async def _scenario() -> None:
                     await http.ws_connect(url, headers=headers)
                 assert refused.value.status == 401
             assert not ctx.sessions
+
+            # The right token is not enough: the device must have been paired.
+            with pytest.raises(aiohttp.WSServerHandshakeError) as refused:
+                await http.ws_connect(url, headers=auth)
+            assert refused.value.status == 403
+            await _pair(http, base, ctx, auth["Device-Id"].upper())
+            assert DeviceRegistry(registry_path).is_approved(auth["Device-Id"])  # survives a restart
 
             async with http.ws_connect(url, headers=auth) as ws:
                 device = FakeDevice(ws)
@@ -266,5 +303,5 @@ async def _scenario() -> None:
         await runner.cleanup()
 
 
-def test_device_conversation_end_to_end():
-    asyncio.run(asyncio.wait_for(_scenario(), timeout=90))
+def test_device_conversation_end_to_end(tmp_path):
+    asyncio.run(asyncio.wait_for(_scenario(tmp_path / "devices.json"), timeout=90))

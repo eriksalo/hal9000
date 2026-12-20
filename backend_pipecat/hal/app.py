@@ -31,6 +31,7 @@ from hal.vision.tracker import PresenceEvent
 from hal.wake import WakeWordListener, choose_wake_person
 
 if TYPE_CHECKING:  # camera stack (OpenCV, dlib) is imported only when vision is on
+    from hal.device.registry import DeviceRegistry
     from hal.vision.camera import Camera
     from hal.vision.faces import FaceRecognizer
     from hal.vision.presence import PresenceMonitor
@@ -82,6 +83,8 @@ class AppContext:
             self.wake = WakeWordListener(
                 config.wake, config.audio, on_wake=self._on_wake_word, on_armed_change=self._on_wake_armed
             )
+        # Remote devices allowed to connect (headless only; set by hal_headless.py).
+        self.devices: DeviceRegistry | None = None
         self.session: HALSession | None = None
         self._session_task: asyncio.Task | None = None
         self._session_lock = asyncio.Lock()

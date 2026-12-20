@@ -173,3 +173,50 @@ def emotion_message(emotion: str | None) -> dict[str, Any]:
 def eye_message(payload: dict[str, Any]) -> dict[str, Any]:
     """One ``hal.display_stream`` message, for HAL firmware only."""
     return {"type": "hal_eye", "payload": payload}
+
+
+# ---- OTA (configuration) endpoint --------------------------------------------------
+#
+# The firmware POSTs here at boot (CONFIG_OTA_URL, or the OTA URL saved from its
+# WiFi setup page) and saves what it gets back. See xiaozhi-esp32 docs/ota.md.
+
+
+def _ota_common(*, now_ms: int, timezone_offset_mins: int, firmware_version: str) -> dict[str, Any]:
+    return {
+        "server_time": {"timestamp": now_ms, "timezone_offset": timezone_offset_mins},
+        # Same version and no URL: nothing to update.
+        "firmware": {"version": firmware_version, "url": ""},
+    }
+
+
+def ota_config(
+    *, websocket_url: str, token: str, now_ms: int, timezone_offset_mins: int, firmware_version: str
+) -> dict[str, Any]:
+    """For an approved device: where to connect and the token to present."""
+    return {
+        "websocket": {"url": websocket_url, "token": token},
+        **_ota_common(now_ms=now_ms, timezone_offset_mins=timezone_offset_mins, firmware_version=firmware_version),
+    }
+
+
+def ota_pairing(
+    *, code: str, challenge: str, now_ms: int, timezone_offset_mins: int, firmware_version: str
+) -> dict[str, Any]:
+    """For an unknown device: a pairing code for it to show, and no connection settings."""
+    return {
+        "activation": {"code": code, "message": f"HAL 9000\n{code}", "challenge": challenge},
+        **_ota_common(now_ms=now_ms, timezone_offset_mins=timezone_offset_mins, firmware_version=firmware_version),
+    }
+
+
+def firmware_version_of(body: Any) -> str:
+    """The running firmware version from an OTA request body ('0.0.0' if absent)."""
+    application = body.get("application") if isinstance(body, dict) else None
+    version = application.get("version") if isinstance(application, dict) else None
+    return version if isinstance(version, str) and version else "0.0.0"
+
+
+def board_name_of(body: Any) -> str:
+    board = body.get("board") if isinstance(body, dict) else None
+    name = board.get("name") or board.get("type") if isinstance(board, dict) else None
+    return name if isinstance(name, str) else ""
