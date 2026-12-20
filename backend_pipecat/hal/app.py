@@ -278,7 +278,19 @@ class AppContext:
             return
         name = self._wake_person_name()
         logger.info(f"Wake word -> starting conversation with {name}")
-        await self.start_conversation(name, opening="wake")
+        # React at once: stop listening for the phrase (a repeat while the session
+        # spins up would be swallowed anyway) and wake the eye before any network work.
+        if self.wake:
+            self.wake.pause()
+        self.state.set_mode("thinking")
+        started = False
+        try:
+            started = await self.start_conversation(name, opening="wake")
+        finally:
+            if not started:
+                self.state.set_mode("idle")
+                if self.wake and (self.session is None or self.session._done.is_set()):
+                    self.wake.resume()
 
     def _wake_person_name(self) -> str:
         tracker = self.presence.tracker if self.presence else None

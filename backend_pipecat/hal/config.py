@@ -139,6 +139,9 @@ class WakeConfig:
     model_path: str = HELLO_HAL_WAKE_MODEL  # stock openWakeWord name, or a path to a custom .onnx
     threshold: float = 0.5
     trigger_frames: int = 1
+    # A single frame scoring this high fires at once, even when trigger_frames > 1
+    # (a crisp "Hello, HAL" often peaks for just one 80 ms frame). 0 disables.
+    instant_threshold: float = 0.8
     refractory_secs: float = 3.0
     inference_framework: str = "onnx"
     vad_threshold: float = 0.0
@@ -392,6 +395,7 @@ def load_config(dotenv_path: Path | None = None) -> HALConfig:
             model_path=_env("WAKE_MODEL", HELLO_HAL_WAKE_MODEL),
             threshold=_env_float("WAKE_THRESHOLD", 0.5),
             trigger_frames=_env_int("WAKE_TRIGGER_FRAMES", 1),
+            instant_threshold=_env_float("WAKE_INSTANT_THRESHOLD", 0.8),
             refractory_secs=_env_float("WAKE_REFRACTORY_SECS", 3.0),
             inference_framework=_env("WAKE_FRAMEWORK", "onnx"),
             vad_threshold=_env_float("WAKE_VAD_THRESHOLD", 0.0),

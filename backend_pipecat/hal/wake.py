@@ -110,6 +110,7 @@ class WakeWordListener:
         self._last_fire = 0.0
         self.last_score = 0.0
         self._debug_peak = 0.0
+        self._debug_fired = False
         self._hb_last = 0.0
         self._hb_frames = 0
         self._hb_rms = 0.0
@@ -289,10 +290,14 @@ class WakeWordListener:
             return False
         self._above += 1
         now = time.monotonic()
-        if self._above < self.config.trigger_frames or now - self._last_fire < self.config.refractory_secs:
+        instant = self.config.instant_threshold > 0 and score >= self.config.instant_threshold
+        if self._above < self.config.trigger_frames and not instant:
+            return False
+        if now - self._last_fire < self.config.refractory_secs:
             return False
         self._above = 0
         self._last_fire = now
+        self._debug_fired = True
         logger.info(f"Wake word '{self._key}' detected (score {score:.2f})")
         self._model.reset()
         self._fire()
@@ -334,9 +339,15 @@ class WakeWordListener:
         if score >= floor:
             self._debug_peak = max(self._debug_peak, score)
         elif self._debug_peak > 0.0:
-            fired = "FIRED" if self._debug_peak >= self.config.threshold else "missed"
+            if self._debug_fired:
+                fired = "FIRED"
+            elif self._debug_peak >= self.config.threshold:
+                fired = "over threshold but NOT fired: too brief or in refractory"
+            else:
+                fired = "missed"
             logger.info(f"Wake '{self._key}' peak {self._debug_peak:.2f} ({fired}; threshold {self.config.threshold})")
             self._debug_peak = 0.0
+            self._debug_fired = False
 
     def _fire(self) -> None:
         if self._loop is None:

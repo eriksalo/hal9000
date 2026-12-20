@@ -50,7 +50,7 @@ def test_fires_once_above_threshold(monkeypatch):
 
 
 def test_trigger_frames_requires_consecutive_hits(monkeypatch):
-    listener, fires = make_listener([0.9, 0.1, 0.9, 0.9], monkeypatch, threshold=0.5, trigger_frames=2)
+    listener, fires = make_listener([0.7, 0.1, 0.7, 0.7], monkeypatch, threshold=0.5, trigger_frames=2)
     assert listener.process(FRAME) is False
     assert listener.process(FRAME) is False  # dip resets the run
     assert listener.process(FRAME) is False
@@ -111,3 +111,55 @@ def test_wake_instruction_mentions_person():
 
 async def _noop() -> None:
     pass
+
+
+def test_single_high_frame_fires_despite_trigger_frames(monkeypatch):
+    listener, fires = make_listener([0.7, 0.1, 0.85], monkeypatch, threshold=0.6, trigger_frames=2)
+    assert listener.process(FRAME) is False  # over threshold, but only one frame
+    assert listener.process(FRAME) is False
+    assert listener.process(FRAME) is True  # one frame at the instant threshold is enough
+    assert len(fires) == 1
+
+
+def test_instant_threshold_can_be_disabled(monkeypatch):
+    listener, fires = make_listener([0.95, 0.1], monkeypatch, threshold=0.6, trigger_frames=2, instant_threshold=0.0)
+    assert listener.process(FRAME) is False
+    assert fires == []
+
+
+def test_is_online_returns_on_first_success(monkeypatch):
+    import socket
+
+    from hal import connectivity
+
+    class FakeSocket:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def fake_connect(address, timeout=None):
+        if address[0] == connectivity.PROBE_HOSTS[0][0]:
+            time.sleep(1.5)  # one slow service must not delay the answer
+            raise OSError("slow and down")
+        return FakeSocket()
+
+    monkeypatch.setattr(socket, "create_connection", fake_connect)
+
+    async def timed() -> tuple[bool, float]:
+        started = time.monotonic()
+        online = await connectivity.is_online()
+        return online, time.monotonic() - started  # asyncio.run itself waits for the slow thread
+
+    online, elapsed = asyncio.run(timed())
+    assert online is True
+    assert elapsed < 1.0
+
+
+def test_resolver_option_set_on_import():
+    import os
+
+    import hal  # noqa: F401
+
+    assert "single-request-reopen" in os.environ["RES_OPTIONS"]

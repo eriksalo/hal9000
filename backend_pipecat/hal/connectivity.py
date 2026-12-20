@@ -25,8 +25,11 @@ async def is_online(timeout: float = 2.0) -> bool:
         except OSError:
             return False
 
-    results = await asyncio.gather(*(asyncio.to_thread(probe, h, p) for h, p in PROBE_HOSTS))
-    online = any(results)
-    if not online:
-        logger.warning("No internet connectivity detected")
-    return online
+    # The first service to answer settles it: don't hold the conversation start
+    # hostage to the slowest of the three probes.
+    probes = [asyncio.create_task(asyncio.to_thread(probe, h, p)) for h, p in PROBE_HOSTS]
+    for finished in asyncio.as_completed(probes):
+        if await finished:
+            return True
+    logger.warning("No internet connectivity detected")
+    return False
