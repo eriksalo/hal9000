@@ -87,6 +87,8 @@ class TTSConfig:
     piper_url: str = "http://localhost:5002"
     piper_model_path: Path = PROJECT_ROOT / "hal_9000_model" / "hal.onnx"
     piper_sample_rate: int = 22050
+    # Cartesia sonic-3 speed multiplier (0.6-1.5); None leaves the cloned voice's own pace.
+    cartesia_speed: float | None = None
 
 
 @dataclass(frozen=True)
@@ -121,6 +123,12 @@ class TurnConfig:
     vad_confidence: float = 0.6
     vad_min_volume: float = 0.0
     idle_timeout_secs: float = 90.0
+    # Deepgram Flux end-of-turn: higher = HAL waits to be surer you have finished
+    # (fewer sentences split in two, a slightly longer, more HAL-like beat before replying).
+    flux_eot_threshold: float = 0.8
+    flux_eot_timeout_ms: int = 4000
+    # After the wake phrase, close quietly if nobody says anything for this long (0 = off).
+    wake_no_reply_secs: float = 20.0
 
 
 @dataclass(frozen=True)
@@ -222,6 +230,11 @@ def _optional_int(name: str) -> int | None:
     return int(raw) if raw else None
 
 
+def _optional_float(name: str) -> float | None:
+    raw = _env(name)
+    return float(raw) if raw else None
+
+
 def _startup_volume() -> int | None:
     """AUDIO_STARTUP_VOLUME: a 0-100 level, or off/none/-1 to leave the mixer alone."""
     raw = _env("AUDIO_STARTUP_VOLUME")
@@ -267,6 +280,7 @@ def load_config(dotenv_path: Path | None = None) -> HALConfig:
             piper_url=_env("PIPER_URL", "http://localhost:5002"),
             piper_model_path=_env_path("PIPER_MODEL_PATH", PROJECT_ROOT / "hal_9000_model" / "hal.onnx"),
             piper_sample_rate=_env_int("PIPER_SAMPLE_RATE", 22050),
+            cartesia_speed=_optional_float("CARTESIA_SPEED"),
         ),
         audio=AudioConfig(
             input_device_index=_optional_int("AUDIO_INPUT_DEVICE_INDEX"),
@@ -291,6 +305,9 @@ def load_config(dotenv_path: Path | None = None) -> HALConfig:
             vad_confidence=_env_float("VAD_CONFIDENCE", 0.6),
             vad_min_volume=_env_float("VAD_MIN_VOLUME", 0.0),
             idle_timeout_secs=_env_float("IDLE_TIMEOUT_SECS", 90.0),
+            flux_eot_threshold=_env_float("FLUX_EOT_THRESHOLD", 0.8),
+            flux_eot_timeout_ms=_env_int("FLUX_EOT_TIMEOUT_MS", 4000),
+            wake_no_reply_secs=_env_float("WAKE_NO_REPLY_SECS", 20.0),
         ),
         memory=MemoryConfig(
             base_dir=_env_path("MEMORY_DIR", PROJECT_ROOT / "memory"),

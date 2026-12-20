@@ -19,12 +19,12 @@ def build_tts(config: HALConfig, *, session: aiohttp.ClientSession, provider: TT
     logger.info(f"TTS provider: {provider}")
 
     if provider == "cartesia":
-        from pipecat.services.cartesia.tts import CartesiaTTSService
+        from pipecat.services.cartesia.tts import CartesiaTTSService, GenerationConfig
 
-        return CartesiaTTSService(
-            api_key=tts_cfg.cartesia_api_key,
-            settings=CartesiaTTSService.Settings(model=tts_cfg.cartesia_model, voice=tts_cfg.cartesia_voice_id),
-        )
+        settings = CartesiaTTSService.Settings(model=tts_cfg.cartesia_model, voice=tts_cfg.cartesia_voice_id)
+        if tts_cfg.cartesia_speed is not None:
+            settings.generation_config = GenerationConfig(speed=tts_cfg.cartesia_speed)
+        return CartesiaTTSService(api_key=tts_cfg.cartesia_api_key, settings=settings)
 
     if provider == "elevenlabs":
         from pipecat.services.elevenlabs.tts import ElevenLabsTTSService

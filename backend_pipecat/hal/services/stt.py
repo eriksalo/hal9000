@@ -19,9 +19,22 @@ from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from hal.config import HALConfig, STTProvider
 
 
-def build_stt(config: HALConfig, *, provider: STTProvider | None = None) -> STTService:
+def merge_keyterms(base: tuple[str, ...], extra: list[str] | None, *, limit: int = 30) -> list[str]:
+    """Configured keyterms plus per-session ones (people's names), de-duplicated, capped."""
+    seen: dict[str, str] = {}
+    for term in [*base, *(extra or [])]:
+        term = term.strip()
+        if term and term.lower() not in seen:
+            seen[term.lower()] = term
+    return list(seen.values())[:limit]
+
+
+def build_stt(
+    config: HALConfig, *, provider: STTProvider | None = None, extra_keyterms: list[str] | None = None
+) -> STTService:
     provider = provider or config.stt.provider
     stt_cfg = config.stt
+    keyterms = merge_keyterms(stt_cfg.keyterms, extra_keyterms)
     logger.info(f"STT provider: {provider}")
 
     if provider == "deepgram_flux":
@@ -31,9 +44,9 @@ def build_stt(config: HALConfig, *, provider: STTProvider | None = None) -> STTS
             api_key=stt_cfg.deepgram_api_key,
             settings=DeepgramFluxSTTService.Settings(
                 model="flux-general-en",
-                keyterm=list(stt_cfg.keyterms),
-                eot_threshold=0.7,
-                eot_timeout_ms=4000,
+                keyterm=keyterms,
+                eot_threshold=config.turn.flux_eot_threshold,
+                eot_timeout_ms=config.turn.flux_eot_timeout_ms,
             ),
         )
 
@@ -42,7 +55,7 @@ def build_stt(config: HALConfig, *, provider: STTProvider | None = None) -> STTS
 
         return DeepgramSTTService(
             api_key=stt_cfg.deepgram_api_key,
-            settings=DeepgramSTTService.Settings(model="nova-3-general", keyterm=list(stt_cfg.keyterms)),
+            settings=DeepgramSTTService.Settings(model="nova-3-general", keyterm=keyterms),
         )
 
     if provider == "hailo":
@@ -58,7 +71,7 @@ def build_stt(config: HALConfig, *, provider: STTProvider | None = None) -> STTS
             compute_type="int8",
             settings=WhisperSTTService.Settings(
                 model=stt_cfg.whisper_model,
-                hotwords=" ".join(stt_cfg.keyterms),
+                hotwords=" ".join(keyterms),
             ),
         )
 

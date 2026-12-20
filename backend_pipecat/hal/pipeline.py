@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -19,7 +20,7 @@ from typing import Literal
 import aiohttp
 import anthropic
 from loguru import logger
-from pipecat.frames.frames import EndFrame, LLMMessagesAppendFrame, OutputAudioRawFrame, TTSSpeakFrame
+from pipecat.frames.frames import EndFrame, Frame, LLMMessagesAppendFrame, SpeechOutputAudioRawFrame, TTSSpeakFrame
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineTask
@@ -39,13 +40,16 @@ from hal.memory.store import ConversationRecord, MemoryStore
 from hal.prompts import (
     conversation_system_prompt,
     greeting_instruction,
+    idle_check_instruction,
     presence_update,
     unknown_person_instruction,
+    wake_acknowledgement,
+    wake_context_note,
     wake_instruction,
 )
 from hal.services.llm import build_claude, build_offline_llm
 from hal.services.audio_gain import InputGainProcessor
-from hal.services.clips import available_clips, load_clip_pcm
+from hal.services.clips import available_clips, clip_line, load_clip_pcm, pcm_duration_secs
 from hal.services.echo_mute import EchoMuteProcessor
 from hal.services.level_tap import MicLevelTap, VoiceLevelTap
 from hal.services.stt import build_stt, build_user_turn_strategies, build_vad, stt_provides_turn_detection
@@ -59,7 +63,8 @@ from hal.vision.camera import Camera
 from hal.turn_activity import TurnActivity
 from hal.vision.faces import UNKNOWN
 
-MAX_IDLE_NUDGES = 2
+# One calm check-in after a long silence, then HAL closes the conversation quietly.
+MAX_IDLE_NUDGES = 1
 
 # Spoken phrases that deterministically end the conversation, independent of the
 # LLM deciding to call the end_conversation tool. Matched against the user's
@@ -151,6 +156,9 @@ class HALSession:
         self._done = asyncio.Event()
         self._emotion_task: asyncio.Task | None = None
         self._activity = TurnActivity()
+        self._user_spoke = False
+        self._no_reply_task: asyncio.Task | None = None
+        self._clip_until = 0.0  # monotonic time the film clip now playing ends
 
     @property
     def is_unknown(self) -> bool:
@@ -171,7 +179,7 @@ class HALSession:
             state.in_conversation = True
             state.online = not self.profile.offline
             state.set_mode("thinking")
-            await task.queue_frames([self._opening_frame()])
+            await task.queue_frames(self._opening_frames())
             self._runner = PipelineRunner(handle_sigint=False)
             await self._runner.run(task)
         except Exception as exc:
@@ -260,7 +268,7 @@ class HALSession:
             tools=self._toolbox.schemas() if not self.profile.offline else NOT_GIVEN,
         )
 
-        stt = build_stt(cfg, provider=self.profile.stt)
+        stt = build_stt(cfg, provider=self.profile.stt, extra_keyterms=self._session_keyterms())
         llm = build_offline_llm(cfg) if self.profile.offline else build_claude(cfg)
         tts = build_tts(cfg, session=deps.http, provider=self.profile.tts)
 
@@ -320,7 +328,28 @@ class HALSession:
 
         return self.task
 
-    def _opening_frame(self) -> LLMMessagesAppendFrame:
+    def _session_keyterms(self) -> list[str]:
+        """Names STT should recognise: who HAL is talking to, then everyone it knows."""
+        names = [] if self.is_unknown else [self.person_name]
+        try:
+            names += [n for n in self.deps.store.list_known_people() if n != UNKNOWN]
+        except Exception as exc:
+            logger.warning(f"Could not list known people for STT keyterms: {exc}")
+        return names
+
+    def _opening_frames(self) -> list[Frame]:
+        if self.opening == "wake" and not self.is_unknown:
+            # Someone HAL knows said "Hello, HAL": answer at once with a canned film
+            # line (no LLM round trip), and note it in the context.
+            line = wake_acknowledgement(self.person_name, timezone=self.config.timezone)
+            note = wake_context_note(self.person_name)
+            return [
+                LLMMessagesAppendFrame(messages=[{"role": "user", "content": f"[System] {note}"}], run_llm=False),
+                TTSSpeakFrame(text=line),
+            ]
+        return [self._opening_instruction_frame()]
+
+    def _opening_instruction_frame(self) -> LLMMessagesAppendFrame:
         if self.opening == "wake":
             instruction = wake_instruction(self.person_name, timezone=self.config.timezone)
         elif self.is_unknown:
@@ -340,6 +369,7 @@ class HALSession:
         @user.event_handler("on_user_turn_started")
         async def _user_started(*_) -> None:
             self._idle_nudges = 0
+            self._user_spoke = True
             self._activity.mark(busy=True)
             state.set_mode("listening")
 
@@ -381,9 +411,13 @@ class HALSession:
                 if self.record:
                     self.record.add("HAL", text)
                 self._emotion_task = asyncio.create_task(self._tag_emotion(text))
+            clip_playing = time.monotonic() < self._clip_until
             # Empty content = a tool-only step; HAL is still mid-turn.
-            self._activity.mark(busy=not text)
-            state.set_mode("idle" if self._ending else "listening")
+            self._activity.mark(busy=not text or clip_playing)
+            if not clip_playing:  # _after_clip restores the mode once the clip has played out
+                state.set_mode("idle" if self._ending else "listening")
+            if text and self.opening == "wake" and not self._user_spoke and self._no_reply_task is None:
+                self._no_reply_task = asyncio.create_task(self._close_if_unanswered(), name="hal-wake-no-reply")
             # A tool-only turn can stop with empty content before the goodbye is spoken; wait for text.
             if self._ending and text and self.task:
                 await self.task.queue_frame(EndFrame())
@@ -396,11 +430,18 @@ class HALSession:
             logger.info(f"{self.person_name} silent too long; ending")
             await self.end("silence")
             return
-        prompt = (
-            f"[System] {self.person_name} has been silent for a while. Briefly check whether they are still there, "
-            "or say goodbye if it seems they have left. One sentence."
-        )
+        prompt = f"[System] {idle_check_instruction(self.person_name)}"
         await self.task.queue_frame(LLMMessagesAppendFrame(messages=[{"role": "user", "content": prompt}], run_llm=True))
+
+    async def _close_if_unanswered(self) -> None:
+        """A wake with no follow-up (false trigger, or they walked off): close without a word."""
+        delay = self.config.turn.wake_no_reply_secs
+        if delay <= 0:
+            return
+        await asyncio.sleep(delay)
+        if not self._user_spoke and not self._ending and not self._done.is_set():
+            logger.info(f"Nobody spoke within {delay:.0f}s of the wake phrase; closing quietly")
+            await self.end("no_reply_after_wake")
 
     async def _tag_emotion(self, text: str) -> None:
         """Label HAL's last line with an attitude (via the side model) for the eye."""
@@ -424,8 +465,9 @@ class HALSession:
     async def _play_clip(self, name: str) -> None:
         """Play one of HAL's film clips (assets/clips/<name>.wav) as bot audio.
 
-        Queued as OutputAudioRawFrames so the output transport brackets them with
-        bot-speaking frames and ECHO_MUTE drops the mic while the clip plays.
+        Queued as SpeechOutputAudioRawFrames: unlike a plain OutputAudioRawFrame, the
+        output transport counts those as the bot speaking, so the mic is echo-muted
+        for the clip and HAL does not transcribe its own film voice as the user.
         """
         if not self.task:
             return
@@ -435,12 +477,34 @@ class HALSession:
         if not pcm:
             logger.warning(f"HAL clip '{name}' not found at {clip}")
             return
-        logger.info(f"Playing HAL clip '{name}'")
+        duration = pcm_duration_secs(pcm, rate)
+        line = f"[film clip] {clip_line(name)}"
+        logger.info(f"Playing HAL clip '{name}' ({duration:.1f}s)")
+        state = self.deps.state
+        state.last_hal_text = line
+        if self.record:
+            self.record.add("HAL", line)
+        self._clip_until = time.monotonic() + duration
+        self._activity.mark(busy=True)
+        state.set_mode("speaking")
         chunk = max(2, (rate * 2 // 50) & ~1)  # ~20ms of mono 16-bit, even byte count
         for i in range(0, len(pcm), chunk):
             await self.task.queue_frame(
-                OutputAudioRawFrame(audio=pcm[i : i + chunk], sample_rate=rate, num_channels=1)
+                SpeechOutputAudioRawFrame(audio=pcm[i : i + chunk], sample_rate=rate, num_channels=1)
             )
+        asyncio.create_task(self._after_clip(duration), name="hal-after-clip")
+
+    async def _after_clip(self, duration: float) -> None:
+        """The clip is the whole reply (the LLM is not re-run), so close out the turn here."""
+        await asyncio.sleep(duration + 0.5)
+        if time.monotonic() < self._clip_until or self._done.is_set():
+            return  # a newer clip is playing, or the session is over
+        self._activity.mark(busy=False)
+        if self._ending:
+            if self.task:
+                await self.task.queue_frame(EndFrame())
+        else:
+            self.deps.state.set_mode("listening")
 
     async def _on_end_requested(self, reason: str) -> None:
         # HAL will speak its goodbye in the same turn; the EndFrame goes out when that turn stops.

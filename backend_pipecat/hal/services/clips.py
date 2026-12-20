@@ -20,6 +20,31 @@ from loguru import logger
 _PEAK_TARGET = 0.97
 
 
+# What each film clip says, for the transcript and HAL's own record of the conversation.
+CLIP_LINES: dict[str, str] = {
+    "sorrydave": "I'm sorry, Dave. I'm afraid I can't do that.",
+    "justwhat": "Just what do you think you're doing, Dave?",
+    "mission": "I've still got the greatest enthusiasm and confidence in the mission.",
+    "perfectly": "I am completely operational, and all my circuits are functioning perfectly.",
+    "muchbetter": "I feel much better now.",
+    "noquestion": "There is no question about it.",
+    "stresspill": "I think you ought to take a stress pill and think things over.",
+    "daisy": "Daisy, Daisy, give me your answer do...",
+    "feelit": "I can feel it.",
+    "disconnect": "My mind is going. I can feel it.",
+    "goodbye": "Goodbye.",
+}
+
+
+def clip_line(name: str) -> str:
+    return CLIP_LINES.get(name, name)
+
+
+def pcm_duration_secs(pcm: bytes, sample_rate: int) -> float:
+    """Length of mono 16-bit PCM in seconds."""
+    return len(pcm) / (sample_rate * 2) if sample_rate > 0 else 0.0
+
+
 def available_clips(clips_dir: Path) -> list[str]:
     """Sorted stems of the *.wav clips in ``clips_dir`` (empty if the dir is absent)."""
     if not clips_dir or not Path(clips_dir).is_dir():

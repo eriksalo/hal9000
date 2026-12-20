@@ -51,12 +51,14 @@ backend_pipecat/
 2. `HALSession` loads the person's profile summary, HAL's `notes.md`, and the top mem0
    memories, builds the system prompt (persona first so the prompt cache hits), and
    registers the tools.
-3. An opening instruction is queued and HAL acknowledges them by name (or greets them, when
-   started by presence), in context.
+3. On the wake phrase HAL answers someone it knows at once with a canned film line
+   ("Affirmative, Dave. I read you."), no LLM round trip; if nobody then speaks for
+   `WAKE_NO_REPLY_SECS` it closes quietly. Strangers and presence-started sessions get an
+   LLM-written opening instead.
 4. Deepgram Flux decides when the user has finished speaking; Claude replies; Cartesia
    streams HAL's voice. Interruptions are handled by the aggregators.
 5. HAL calls `remember` as it learns things and `end_conversation` when they say goodbye.
-   Silence triggers two check-ins, then a goodbye. Leaving the camera view ends it too.
+   A long silence gets one check-in, then a quiet close. Leaving the camera view ends it too.
 6. On close, Haiku reflects on the transcript (facts, summary, mood, open threads) →
    `profile.json`, `summary.json`, `notes.md`, and the transcript is ingested into mem0.
 
@@ -118,8 +120,9 @@ journalctl -fu hal
 | Symptom | Knob |
 |---|---|
 | HAL answers too slowly | `LLM_MODEL=claude-sonnet-5-5`, keep `LLM_EFFORT=low`; check `usage.cache_read_input_tokens` in logs |
-| HAL cuts you off mid-sentence | Flux: raise `eot_threshold` in `services/stt.py` (0.7 → 0.8); local: raise `SMART_TURN_STOP_SECS` |
-| HAL waits too long after you stop | lower `eot_threshold` / `SMART_TURN_STOP_SECS`; `VAD_STOP_SECS` |
+| HAL cuts you off mid-sentence | Flux: raise `FLUX_EOT_THRESHOLD` (0.8 → 0.85); local: raise `SMART_TURN_STOP_SECS` |
+| HAL waits too long after you stop | lower `FLUX_EOT_THRESHOLD` / `SMART_TURN_STOP_SECS`; `VAD_STOP_SECS` |
+| HAL talks too fast for HAL | `CARTESIA_SPEED=0.9` |
 | Name misheard | add to `STT_KEYTERMS` |
 | Wake word misses you / false-triggers | lower / raise `WAKE_THRESHOLD`; `WAKE_TRIGGER_FRAMES=2` to require two frames; `WAKE_VAD_THRESHOLD=0.3` |
 | HAL answers conversations not meant for it | keep `WAKE_ENABLED=true` (presence alone no longer starts a session) |

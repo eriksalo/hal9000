@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable
 
 from loguru import logger
 from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
+from pipecat.frames.frames import FunctionCallResultProperties
 from pipecat.services.llm_service import FunctionCallParams
 
 from hal.memory.notes import PersonNotes
@@ -254,7 +255,12 @@ class HALToolbox:
             await params.result_callback({"status": "unknown_clip", "available": self.clip_names})
             return
         await self.on_play_clip(clip)
-        await params.result_callback({"status": "played", "instruction": "Do not speak; the clip is your reply."})
+        # The clip IS the reply: do not run the LLM again on this result, or it
+        # narrates the clip ("I've played the clip...") or plays it a second time.
+        await params.result_callback(
+            {"status": "played", "note": "The clip was your whole reply for that turn."},
+            properties=FunctionCallResultProperties(run_llm=False),
+        )
 
     async def _introduce_person(self, params: FunctionCallParams) -> None:
         name = str(params.arguments.get("name", "")).strip().title()
