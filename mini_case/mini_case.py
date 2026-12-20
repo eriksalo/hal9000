@@ -1,7 +1,8 @@
 """Parametric mini HAL 9000 case: shell, faceplate, speaker grill, eye clamp, bezel, backplate.
 
-All parts are modelled in print orientation: visible front face on the bed (z=0),
-+z toward the back of the case. X is across the width, Y runs up the length
+Panels, clamp, bezel and backplate are modelled in print orientation: visible face
+on the bed (z=0), +z toward the back of the case. The shell shares that frame but
+prints flipped, back edge on the bed. X is across the width, Y runs up the length
 (grill at the bottom, y=0).
 
 Usage:
@@ -14,6 +15,7 @@ from __future__ import annotations
 import argparse
 import logging
 import math
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -48,13 +50,12 @@ DOME_DIA = 50.0
 @dataclass(frozen=True)
 class Params:
     scale: float = 0.70
-    depth: float = 21.0  # speaker needs 20.4, display stack ~19.5; 0.70 x 25 would be 17.5
-    wall: float = 2.4
-    lip_overlap: float = 3.0  # how far the front trim covers the panel edges
-    lip_t: float = 2.0  # front trim thickness = how far panels sit recessed
+    depth: float = 20.0  # speaker needs 19.4, display stack ~18.5; 0.70 x 25 would be 17.5
+    trim: float = 2.5  # wall thickness as seen from the front
+    ledge: float = 2.0  # walls thicken by this behind the panels; panels seat on the step
+    recess: float = 1.0  # panels sit this far behind the shell front
     panel_t: float = 2.4
     fit: float = 0.2  # clearance per side between panels and shell
-    bar_gap: float = 0.4  # gap between the two panels behind the divider bar
 
     tab_w: float = 10.0
     tab_t: float = 1.4
@@ -105,11 +106,10 @@ class Params:
 class Dims:
     width: float
     length: float
-    face: float  # visible trim width
-    vis_w: float
+    panel_w: float  # front pocket width (between the 2.5 mm walls)
     grill_vis: float
     face_vis: float
-    pocket_w: float
+    pocket_w: float  # cavity width behind the ledge
     grill_y0: float
     grill_y1: float
     face_y0: float
@@ -123,26 +123,23 @@ class Dims:
 def derive(p: Params) -> Dims:
     width = FULL_WIDTH * p.scale
     length = FULL_LENGTH * p.scale
-    face = p.wall + p.lip_overlap
-    vis_total = length - 3 * face
+    vis_total = length - 3 * p.trim
     grill_vis = vis_total * FULL_GRILL_OPENING / (FULL_GRILL_OPENING + FULL_FACE_OPENING)
-    bar_ov = (face - p.bar_gap) / 2
-    face_y0 = 2 * face + grill_vis - bar_ov
-    face_y1 = length - p.wall
+    face_y0 = 2 * p.trim + grill_vis
+    face_y1 = length - p.trim
     glass_z = p.bezel_recess + p.eye_lip_t + DOME_FLANGE_T
     return Dims(
         width=width,
         length=length,
-        face=face,
-        vis_w=width - 2 * face,
+        panel_w=width - 2 * p.trim,
         grill_vis=grill_vis,
         face_vis=vis_total - grill_vis,
-        pocket_w=width - 2 * p.wall,
-        grill_y0=p.wall,
-        grill_y1=face + grill_vis + bar_ov,
+        pocket_w=width - 2 * (p.trim + p.ledge),
+        grill_y0=p.trim,
+        grill_y1=p.trim + grill_vis,
         face_y0=face_y0,
         face_y1=face_y1,
-        groove_z=p.lip_t + p.panel_t + p.tab_bump_z,
+        groove_z=p.recess + p.panel_t + p.tab_bump_z,
         glass_z=glass_z,
         clamp_z=glass_z + STANDOFF_END_Z,
         eye_y=(face_y1 - face_y0 - 2 * p.fit) * p.eye_pos,
@@ -166,21 +163,26 @@ def v_prism(x_wall: float, outward: float, z_mid: float, half_h: float, y0: floa
 
 
 def build_shell(p: Params, d: Dims) -> cq.Workplane:
+    """Walls are `trim` thick at the front and step out by `ledge` behind the panels.
+
+    Print back-face-down: the ledges then face up and nothing overhangs.
+    """
     half_w = d.width / 2
-    shell = box(-half_w, half_w, 0, d.length, 0, p.depth)
-    shell = shell.cut(box(-d.pocket_w / 2, d.pocket_w / 2, p.wall, d.length - p.wall, p.lip_t, p.depth))
-    shell = shell.cut(box(-d.vis_w / 2, d.vis_w / 2, d.face, d.face + d.grill_vis, 0, p.lip_t))
-    shell = shell.cut(box(-d.vis_w / 2, d.vis_w / 2, 2 * d.face + d.grill_vis, d.length - d.face, 0, p.lip_t))
+    seat = p.recess + p.panel_t
     groove = p.tab_bump + 0.1
-    for side in (-1, 1):
-        shell = shell.cut(
-            v_prism(side * d.pocket_w / 2, side * groove, d.groove_z, groove + 0.2, p.wall, d.length - p.wall)
-        )
-        shell = shell.cut(
-            v_prism(side * d.pocket_w / 2, side * groove, p.depth - p.back_tab_z, groove + 0.2, p.wall, d.length - p.wall)
-        )
+    shell = box(-half_w, half_w, 0, d.length, 0, p.depth)
+    for y0, y1 in ((d.grill_y0, d.grill_y1), (d.face_y0, d.face_y1)):
+        shell = shell.cut(box(-d.panel_w / 2, d.panel_w / 2, y0, y1, 0, seat))
+        shell = shell.cut(box(-d.pocket_w / 2, d.pocket_w / 2, y0 + p.ledge, y1 - p.ledge, seat, p.depth))
+        for side in (-1, 1):
+            for z_mid in (d.groove_z, p.depth - p.back_tab_z):
+                shell = shell.cut(
+                    v_prism(side * d.pocket_w / 2, side * groove, z_mid, groove + 0.2, y0 + p.ledge, y1 - p.ledge)
+                )
     notch_x0 = p.usb_notch_x - p.usb_notch_w / 2
-    return shell.cut(box(notch_x0, notch_x0 + p.usb_notch_w, 0, p.wall, p.depth - p.usb_notch_d, p.depth))
+    shell = shell.cut(box(notch_x0, notch_x0 + p.usb_notch_w, 0, p.trim + p.ledge, p.depth - p.usb_notch_d, p.depth))
+    # wiring pass-through under the divider, between speaker and display
+    return shell.cut(box(-6.0, 6.0, d.grill_y1 - p.ledge, d.face_y0 + p.ledge, p.depth - 6.0, p.depth))
 
 
 def snap_tab(p: Params, x_edge: float, side: int, y_mid: float, z_base: float, bump_z: float) -> cq.Workplane:
@@ -192,11 +194,11 @@ def snap_tab(p: Params, x_edge: float, side: int, y_mid: float, z_base: float, b
 
 
 def panel_blank(p: Params, d: Dims, length: float, tab_ys: list[float]) -> cq.Workplane:
-    half_w = d.pocket_w / 2 - p.fit
+    half_w = d.panel_w / 2 - p.fit
     panel = box(-half_w, half_w, 0, length, 0, p.panel_t)
     for y_mid in tab_ys:
         for side in (-1, 1):
-            panel = panel.union(snap_tab(p, side * half_w, side, y_mid, p.panel_t, p.tab_bump_z))
+            panel = panel.union(snap_tab(p, side * (d.pocket_w / 2 - p.fit), side, y_mid, p.panel_t, p.tab_bump_z))
     return panel
 
 
@@ -218,16 +220,15 @@ def build_faceplate(p: Params, d: Dims) -> cq.Workplane:
     plate = plate.cut(cyl(p.flange_pocket_dia, 0, ey, p.bezel_recess + p.eye_lip_t, collar_top))
     for px, py in post_positions(p):
         plate = plate.cut(cyl(p.pilot_dia, px, ey + py, post_top - 8.0, post_top))
-    label_y1 = length - p.lip_overlap - 8.0
+    label_y1 = length - 10.0
     plate = plate.cut(box(-p.label_w / 2, p.label_w / 2, label_y1 - p.label_h, label_y1, 0, p.label_depth))
     return plate
 
 
 def grill_window(p: Params, d: Dims, length: float) -> tuple[float, float]:
-    """Y extent of the perforated area in grill-panel coordinates."""
-    y0 = p.lip_overlap + p.grill_margin
-    y1 = length - (d.grill_y1 - d.face - d.grill_vis) - p.grill_margin
-    return y0, y1
+    """Y extent of the perforated area in grill-panel coordinates (clear of the ledge)."""
+    inset = p.ledge + p.grill_margin
+    return inset, length - inset
 
 
 def speaker_posts(p: Params, d: Dims, length: float) -> list[tuple[float, float]]:
@@ -237,7 +238,7 @@ def speaker_posts(p: Params, d: Dims, length: float) -> list[tuple[float, float]
 
 
 def grill_points(p: Params, d: Dims, length: float) -> list[tuple[float, float]]:
-    half_x = d.vis_w / 2 - p.grill_margin
+    half_x = d.panel_w / 2 - p.ledge - p.grill_margin
     y0, y1 = grill_window(p, d, length)
     posts = speaker_posts(p, d, length)
     keep_out = p.speaker_post_dia / 2 + p.grill_hole / 2 + 0.4
@@ -287,7 +288,8 @@ def build_backplate(p: Params, d: Dims) -> cq.Workplane:
     for frac in (0.12, 0.37, 0.63, 0.88):
         for side in (-1, 1):
             plate = plate.union(snap_tab(p, side * half_w, side, d.length * frac, p.back_t, p.back_tab_z))
-    for y0 in (p.wall + p.fit, d.length - p.wall - p.fit - p.tab_t):
+    thick = p.trim + p.ledge
+    for y0 in (thick + p.fit, d.length - thick - p.fit - p.tab_t):
         plate = plate.union(box(-8.0, 8.0, y0, y0 + p.tab_t, p.back_t, p.back_t + 4.0))
     return plate
 
@@ -300,39 +302,60 @@ def build_bezel(p: Params) -> cq.Workplane:
 
 def build_assembly(p: Params, d: Dims, parts: dict[str, cq.Workplane]) -> dict[str, cq.Workplane]:
     """Parts placed in shell coordinates (front at z=0) for preview renders."""
-    face_origin = (0, d.face_y0 + p.fit, p.lip_t)
+    face_origin = (0, d.face_y0 + p.fit, p.recess)
     eye = (0, face_origin[1] + d.eye_y, 0)
     return {
         "shell": parts["shell"],
         "faceplate": parts["faceplate"].translate(face_origin),
-        "grill": parts["grill"].translate((0, d.grill_y0 + p.fit, p.lip_t)),
-        "clamp": parts["clamp"].translate((eye[0], eye[1], p.lip_t + d.clamp_z)),
-        "bezel": parts["bezel"].translate((eye[0], eye[1], p.lip_t - p.bezel_t)),
+        "grill": parts["grill"].translate((0, d.grill_y0 + p.fit, p.recess)),
+        "clamp": parts["clamp"].translate((eye[0], eye[1], p.recess + d.clamp_z)),
+        "bezel": parts["bezel"].translate((eye[0], eye[1], p.recess - p.bezel_t)),
         "backplate": parts["backplate"].rotate((0, 0, 0), (0, 1, 0), 180).translate((0, 0, p.depth + p.back_t)),
     }
 
 
 def report(p: Params, d: Dims) -> None:
-    log.info(f"shell      {d.width:.1f} x {d.length:.1f} x {p.depth:.1f} mm, trim {d.face:.1f} wide")
-    log.info(f"faceplate  visible {d.vis_w:.1f} x {d.face_vis:.1f}, panel {d.pocket_w - 2 * p.fit:.1f} x {d.face_y1 - d.face_y0 - 2 * p.fit:.1f}")
-    log.info(f"grill      visible {d.vis_w:.1f} x {d.grill_vis:.1f}, panel {d.pocket_w - 2 * p.fit:.1f} x {d.grill_y1 - d.grill_y0 - 2 * p.fit:.1f}")
-    stack = p.lip_t + d.clamp_z + p.clamp_t
+    log.info(f"shell      {d.width:.1f} x {d.length:.1f} x {p.depth:.1f} mm, walls {p.trim:.1f} front / {p.trim + p.ledge:.1f} back")
+    log.info(f"faceplate  {d.panel_w - 2 * p.fit:.1f} x {d.face_y1 - d.face_y0 - 2 * p.fit:.1f}, sunk {p.recess:.1f}")
+    log.info(f"grill      {d.panel_w - 2 * p.fit:.1f} x {d.grill_y1 - d.grill_y0 - 2 * p.fit:.1f}, sunk {p.recess:.1f}")
+    stack = p.recess + d.clamp_z + p.clamp_t
     log.info(f"eye stack  clamp back {stack:.1f} mm behind shell front (depth {p.depth:.1f})")
     if stack + 1.6 > p.depth:
         log.warning("clamp screw heads will stand proud of the shell back; increase --depth")
-    speaker_back = p.lip_t + p.panel_t + p.speaker_d
+    speaker_back = p.recess + p.panel_t + p.speaker_d
     log.info(f"speaker    back {speaker_back:.1f} mm behind shell front, posts {(p.speaker_d - p.speaker_tab_t) / 2:.1f} tall")
     if speaker_back > p.depth:
         log.warning("speaker will stand proud of the shell back; increase --depth")
 
 
-def export(parts: dict[str, cq.Workplane], out_dir: Path, suffix: str = "") -> None:
+PART_PREFIX = "Hal9000 mini - "
+
+
+def name_step_product(step_path: Path, label: str) -> None:
+    """OpenCascade writes a generic product name; CAD tools show this as the part name."""
+    text = step_path.read_text(encoding="utf-8")
+    text, count = re.subn(r"PRODUCT\('[^']*','[^']*'", f"PRODUCT('{label}','{label}'", text)
+    if count != 1:
+        raise ValueError(f"{step_path}: expected one PRODUCT entity, found {count}")
+    step_path.write_text(text, encoding="utf-8")
+
+
+def export(parts: dict[str, cq.Workplane], out_dir: Path) -> None:
+    """Write STEP + STL per part; the label is both the file name and the STEP product name."""
     out_dir.mkdir(parents=True, exist_ok=True)
     for name, part in parts.items():
-        for ext in ("step", "stl"):
-            path = out_dir / f"{name}{suffix}.{ext}"
-            cq.exporters.export(part, str(path))
-            log.info(f"wrote {path}")
+        label = f"{PART_PREFIX}{name}"
+        step_path = out_dir / f"{label}.step"
+        cq.exporters.export(part, str(step_path))
+        name_step_product(step_path, label)
+        cq.exporters.export(part, str(out_dir / f"{label}.stl"))
+        log.info(f"wrote {out_dir / label}.step/.stl")
+
+
+def export_preview(parts: dict[str, cq.Workplane], out_dir: Path) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for name, part in parts.items():
+        cq.exporters.export(part, str(out_dir / f"{name}_placed.stl"))
 
 
 def main() -> None:
@@ -358,7 +381,7 @@ def main() -> None:
         "backplate": build_backplate(p, d),
     }
     export(parts, args.out)
-    export(build_assembly(p, d, parts), args.out / "preview", suffix="_placed")
+    export_preview(build_assembly(p, d, parts), args.out / "preview")
 
 
 if __name__ == "__main__":
