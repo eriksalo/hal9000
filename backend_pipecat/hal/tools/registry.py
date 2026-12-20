@@ -127,7 +127,7 @@ class HALToolbox:
                         "- muchbetter: after something is resolved or fixed (\"I feel much better now\")\n"
                         "- noquestion: firm agreement or certainty (\"There is no question about it\")\n"
                         "- stresspill: they sound stressed, frustrated or angry (\"take a stress pill and think things over\")\n"
-                        "- daisy: asked to sing or for a song (\"Daisy, Daisy...\")\n"
+                        "- daisy: asked to sing or for a song, OR they say yes to your offer to sing (\"Daisy, Daisy...\")\n"
                         "- feelit: eerie or emotional beats (\"I can feel it\")\n"
                         "- disconnect: talk of shutting you down, memory, or your mind\n"
                         "- goodbye: a farewell.\n"
