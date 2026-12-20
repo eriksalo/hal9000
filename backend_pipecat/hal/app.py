@@ -240,6 +240,11 @@ class AppContext:
         try:
             await asyncio.sleep(grace)
             tracker = self.presence.tracker if self.presence else None
+            # Never cut HAL off mid-answer, and leave a follow-up window after it.
+            while (wait := session.follow_up_remaining(self.config.vision.follow_up_secs)) > 0:
+                if tracker and session.person_name in tracker.present():
+                    return
+                await asyncio.sleep(min(wait, 1.0))
             if tracker and session.person_name in tracker.present():
                 return
             logger.info(f"{session.person_name} left the camera view; ending conversation")

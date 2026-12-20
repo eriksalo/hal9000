@@ -56,6 +56,7 @@ from hal.tools.registry import HALToolbox
 from hal.tools.search import WebSearcher
 from hal.tools.vision import CameraAnalyzer
 from hal.vision.camera import Camera
+from hal.turn_activity import TurnActivity
 from hal.vision.faces import UNKNOWN
 
 MAX_IDLE_NUDGES = 2
@@ -149,10 +150,15 @@ class HALSession:
         self._toolbox: HALToolbox | None = None
         self._done = asyncio.Event()
         self._emotion_task: asyncio.Task | None = None
+        self._activity = TurnActivity()
 
     @property
     def is_unknown(self) -> bool:
         return self.person_name == UNKNOWN
+
+    def follow_up_remaining(self, window_secs: float) -> float:
+        """Seconds before a departure may close this conversation (see TurnActivity)."""
+        return self._activity.remaining(window_secs)
 
     # ---- lifecycle -----------------------------------------------------------
 
@@ -334,10 +340,12 @@ class HALSession:
         @user.event_handler("on_user_turn_started")
         async def _user_started(*_) -> None:
             self._idle_nudges = 0
+            self._activity.mark(busy=True)
             state.set_mode("listening")
 
         @user.event_handler("on_user_turn_stopped")
         async def _user_stopped(*_) -> None:
+            self._activity.mark(busy=True)
             state.set_mode("thinking")
 
         @user.event_handler("on_user_turn_message_added")
@@ -361,6 +369,7 @@ class HALSession:
 
         @assistant.event_handler("on_assistant_turn_started")
         async def _hal_started(*_) -> None:
+            self._activity.mark(busy=True)
             state.set_mode("speaking")
 
         @assistant.event_handler("on_assistant_turn_stopped")
@@ -372,6 +381,8 @@ class HALSession:
                 if self.record:
                     self.record.add("HAL", text)
                 self._emotion_task = asyncio.create_task(self._tag_emotion(text))
+            # Empty content = a tool-only step; HAL is still mid-turn.
+            self._activity.mark(busy=not text)
             state.set_mode("idle" if self._ending else "listening")
             # A tool-only turn can stop with empty content before the goodbye is spoken; wait for text.
             if self._ending and text and self.task:

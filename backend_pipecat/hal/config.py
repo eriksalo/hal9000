@@ -159,6 +159,9 @@ class VisionConfig:
     face_tolerance: float = 0.6
     presence_threshold_secs: float = 3.0
     departure_threshold_secs: float = 5.0
+    # After HAL replies, keep listening this long for a follow-up even if the
+    # camera has lost the person (they often look away during long answers).
+    follow_up_secs: float = 8.0
     greeting_cooldown_secs: float = 300.0
     detection_interval_secs: float = 0.2
     name_hold_secs: float = 120.0  # hold a recognized name under the eye for 2 min
@@ -308,6 +311,7 @@ def load_config(dotenv_path: Path | None = None) -> HALConfig:
             face_tolerance=_env_float("FACE_TOLERANCE", 0.6),
             presence_threshold_secs=_env_float("PRESENCE_THRESHOLD_SECS", 3.0),
             departure_threshold_secs=_env_float("DEPARTURE_THRESHOLD_SECS", 5.0),
+            follow_up_secs=_env_float("FOLLOW_UP_SECS", 8.0),
             greeting_cooldown_secs=_env_float("GREETING_COOLDOWN_SECS", 300.0),
             detection_interval_secs=_env_float("DETECTION_INTERVAL_SECS", 0.2),
             name_hold_secs=_env_float("NAME_HOLD_SECS", 120.0),
