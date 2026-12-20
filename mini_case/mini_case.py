@@ -1,4 +1,4 @@
-"""Parametric mini HAL 9000 case: shell, faceplate, speaker grill, eye clamp, bezel.
+"""Parametric mini HAL 9000 case: shell, faceplate, speaker grill, eye clamp, bezel, backplate.
 
 All parts are modelled in print orientation: visible front face on the bed (z=0),
 +z toward the back of the case. X is across the width, Y runs up the length
@@ -93,6 +93,13 @@ class Params:
     speaker_pilot: float = 2.1  # M2.5 self-tapping into plastic
     speaker_post_dia: float = 6.5
 
+    # Backplate: caps the shell back, tabs snap into a second groove.
+    back_t: float = 1.6
+    back_tab_z: float = 6.0  # groove centre, in from the shell's back edge
+    usb_notch_w: float = 5.5  # cable slot in the bottom wall, closed by the backplate
+    usb_notch_d: float = 5.0
+    usb_notch_x: float = 28.0  # off-centre so the cable clears the speaker
+
 
 @dataclass(frozen=True)
 class Dims:
@@ -169,14 +176,18 @@ def build_shell(p: Params, d: Dims) -> cq.Workplane:
         shell = shell.cut(
             v_prism(side * d.pocket_w / 2, side * groove, d.groove_z, groove + 0.2, p.wall, d.length - p.wall)
         )
-    return shell
+        shell = shell.cut(
+            v_prism(side * d.pocket_w / 2, side * groove, p.depth - p.back_tab_z, groove + 0.2, p.wall, d.length - p.wall)
+        )
+    notch_x0 = p.usb_notch_x - p.usb_notch_w / 2
+    return shell.cut(box(notch_x0, notch_x0 + p.usb_notch_w, 0, p.wall, p.depth - p.usb_notch_d, p.depth))
 
 
-def snap_tab(p: Params, x_edge: float, side: int, y_mid: float) -> cq.Workplane:
-    """Cantilever tab on the panel back at the long edge; bump snaps into the shell groove."""
+def snap_tab(p: Params, x_edge: float, side: int, y_mid: float, z_base: float, bump_z: float) -> cq.Workplane:
+    """Cantilever tab rising from z_base at the long edge; bump snaps into a shell groove."""
     x_in = x_edge - side * p.tab_t
-    tab = box(min(x_in, x_edge), max(x_in, x_edge), y_mid - p.tab_w / 2, y_mid + p.tab_w / 2, p.panel_t, p.panel_t + p.tab_len)
-    bump = v_prism(x_edge, side * p.tab_bump, p.panel_t + p.tab_bump_z, p.tab_bump + 0.4, y_mid - p.tab_w / 2, y_mid + p.tab_w / 2)
+    tab = box(min(x_in, x_edge), max(x_in, x_edge), y_mid - p.tab_w / 2, y_mid + p.tab_w / 2, z_base, z_base + p.tab_len)
+    bump = v_prism(x_edge, side * p.tab_bump, z_base + bump_z, p.tab_bump + 0.4, y_mid - p.tab_w / 2, y_mid + p.tab_w / 2)
     return tab.union(bump)
 
 
@@ -185,7 +196,7 @@ def panel_blank(p: Params, d: Dims, length: float, tab_ys: list[float]) -> cq.Wo
     panel = box(-half_w, half_w, 0, length, 0, p.panel_t)
     for y_mid in tab_ys:
         for side in (-1, 1):
-            panel = panel.union(snap_tab(p, side * half_w, side, y_mid))
+            panel = panel.union(snap_tab(p, side * half_w, side, y_mid, p.panel_t, p.tab_bump_z))
     return panel
 
 
@@ -269,6 +280,18 @@ def build_clamp(p: Params) -> cq.Workplane:
     return clamp
 
 
+def build_backplate(p: Params, d: Dims) -> cq.Workplane:
+    """Cap over the shell back. Printed outer face down; tabs and end keys point into the shell."""
+    plate = box(-d.width / 2, d.width / 2, 0, d.length, 0, p.back_t)
+    half_w = d.pocket_w / 2 - p.fit
+    for frac in (0.12, 0.37, 0.63, 0.88):
+        for side in (-1, 1):
+            plate = plate.union(snap_tab(p, side * half_w, side, d.length * frac, p.back_t, p.back_tab_z))
+    for y0 in (p.wall + p.fit, d.length - p.wall - p.fit - p.tab_t):
+        plate = plate.union(box(-8.0, 8.0, y0, y0 + p.tab_t, p.back_t, p.back_t + 4.0))
+    return plate
+
+
 def build_bezel(p: Params) -> cq.Workplane:
     total = p.bezel_t + p.bezel_recess
     ring = cyl(p.bezel_od, 0, 0, 0, total).cut(cyl(p.dome_hole_dia, 0, 0, 0, total))
@@ -285,6 +308,7 @@ def build_assembly(p: Params, d: Dims, parts: dict[str, cq.Workplane]) -> dict[s
         "grill": parts["grill"].translate((0, d.grill_y0 + p.fit, p.lip_t)),
         "clamp": parts["clamp"].translate((eye[0], eye[1], p.lip_t + d.clamp_z)),
         "bezel": parts["bezel"].translate((eye[0], eye[1], p.lip_t - p.bezel_t)),
+        "backplate": parts["backplate"].rotate((0, 0, 0), (0, 1, 0), 180).translate((0, 0, p.depth + p.back_t)),
     }
 
 
@@ -331,6 +355,7 @@ def main() -> None:
         "grill": build_grill(p, d),
         "clamp": build_clamp(p),
         "bezel": build_bezel(p),
+        "backplate": build_backplate(p, d),
     }
     export(parts, args.out)
     export(build_assembly(p, d, parts), args.out / "preview", suffix="_placed")
