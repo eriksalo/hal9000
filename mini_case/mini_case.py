@@ -1,4 +1,4 @@
-"""Parametric mini HAL 9000 case: shell, faceplate, speaker grill, eye clamp, bezel, backplate.
+"""Parametric mini HAL 9000 case: shell, faceplate, grill, eye clamp, bezel, backplate, stand.
 
 Panels, clamp, bezel and backplate are modelled in print orientation: visible face
 on the bed (z=0), +z toward the back of the case. The shell shares that frame but
@@ -77,8 +77,8 @@ class Params:
     clamp_t: float = 2.0
     clamp_radius: float = 34.5
 
-    label_w: float = 30.0
-    label_h: float = 8.0
+    label_full_w: float = 93.0  # sticker on the full-size model; scaled with the case
+    label_full_h: float = 18.0
     label_depth: float = 0.4
 
     grill_hole: float = 1.8
@@ -97,9 +97,20 @@ class Params:
     # Backplate: caps the shell back, tabs snap into a second groove.
     back_t: float = 1.6
     back_tab_z: float = 6.0  # groove centre, in from the shell's back edge
-    usb_notch_w: float = 5.5  # cable slot in the bottom wall, closed by the backplate
+    usb_notch_w: float = 5.5  # cable slot in a side wall, closed by the backplate
     usb_notch_d: float = 5.0
-    usb_notch_x: float = 28.0  # off-centre so the cable clears the speaker
+    usb_notch_y: float = 12.0  # slot centre above the case bottom
+    usb_side: int = -1  # -1 = right-hand side seen from the front, +1 = left
+
+    # Stand: low tray the case bottom drops into, with a fin behind it.
+    stand_lean: float = 5.0  # degrees the case leans back
+    stand_fit: float = 0.3
+    stand_floor: float = 2.5
+    stand_cheek: float = 3.0
+    stand_lip_h: float = 8.0  # front lip and side cheeks, above the table
+    stand_fin_h: float = 24.0
+    stand_front: float = 18.0  # reach in front of the case
+    stand_back: float = 57.0  # reach behind the case front
 
 
 @dataclass(frozen=True)
@@ -179,10 +190,13 @@ def build_shell(p: Params, d: Dims) -> cq.Workplane:
                 shell = shell.cut(
                     v_prism(side * d.pocket_w / 2, side * groove, z_mid, groove + 0.2, y0 + p.ledge, y1 - p.ledge)
                 )
-    notch_x0 = p.usb_notch_x - p.usb_notch_w / 2
-    shell = shell.cut(box(notch_x0, notch_x0 + p.usb_notch_w, 0, p.trim + p.ledge, p.depth - p.usb_notch_d, p.depth))
-    # wiring pass-through under the divider, between speaker and display
-    return shell.cut(box(-6.0, 6.0, d.grill_y1 - p.ledge, d.face_y0 + p.ledge, p.depth - 6.0, p.depth))
+    thick = p.trim + p.ledge
+    x_out, x_in = sorted((p.usb_side * half_w, p.usb_side * (half_w - thick)))
+    notch_y0 = p.usb_notch_y - p.usb_notch_w / 2
+    shell = shell.cut(box(x_out, x_in, notch_y0, notch_y0 + p.usb_notch_w, p.depth - p.usb_notch_d, p.depth))
+    # wiring pass-through under the divider on the cable side, for USB and speaker leads
+    pass_x = p.usb_side * 28.0
+    return shell.cut(box(pass_x - 5.0, pass_x + 5.0, d.grill_y1 - p.ledge, d.face_y0 + p.ledge, p.depth - 6.0, p.depth))
 
 
 def snap_tab(p: Params, x_edge: float, side: int, y_mid: float, z_base: float, bump_z: float) -> cq.Workplane:
@@ -220,8 +234,10 @@ def build_faceplate(p: Params, d: Dims) -> cq.Workplane:
     plate = plate.cut(cyl(p.flange_pocket_dia, 0, ey, p.bezel_recess + p.eye_lip_t, collar_top))
     for px, py in post_positions(p):
         plate = plate.cut(cyl(p.pilot_dia, px, ey + py, post_top - 8.0, post_top))
-    label_y1 = length - 10.0
-    plate = plate.cut(box(-p.label_w / 2, p.label_w / 2, label_y1 - p.label_h, label_y1, 0, p.label_depth))
+    label_w, label_h = p.label_full_w * p.scale, p.label_full_h * p.scale
+    margin = (d.panel_w - 2 * p.fit - label_w) / 2  # same gap to the top as to each side
+    label_y1 = length - margin
+    plate = plate.cut(box(-label_w / 2, label_w / 2, label_y1 - label_h, label_y1, 0, p.label_depth))
     return plate
 
 
@@ -294,6 +310,36 @@ def build_backplate(p: Params, d: Dims) -> cq.Workplane:
     return plate
 
 
+def build_stand(p: Params, d: Dims) -> cq.Workplane:
+    """Table stand. Frame: X across, Y front(-) to back(+), Z up from the table.
+
+    The case (with backplate) drops into a tilted pocket and leans on the fin.
+    Cheeks stay below the side cable slot.
+    """
+    case_t = p.depth + p.back_t
+    lean = math.radians(p.stand_lean)
+    half_w = d.width / 2 + p.stand_fit + p.stand_cheek
+    profile = [
+        (-p.stand_front, 0.0),
+        (-p.stand_front, p.stand_floor),
+        (-3.5, p.stand_lip_h),
+        (case_t + 0.4, p.stand_lip_h),
+        (case_t + 0.4, p.stand_fin_h),
+        (case_t + 6.0, p.stand_fin_h),
+        (p.stand_back, p.stand_floor),
+        (p.stand_back, 0.0),
+    ]
+    body = cq.Workplane("YZ").polyline(profile).close().extrude(half_w, both=True).edges("|Z").fillet(4.0)
+    pocket = box(-d.width / 2 - p.stand_fit, d.width / 2 + p.stand_fit, -p.stand_fit, case_t + p.stand_fit, 0, 80.0)
+    pocket = pocket.rotate((0, 0, 0), (1, 0, 0), -p.stand_lean).translate((0, 0, stand_seat_z(p)))
+    return body.cut(pocket)
+
+
+def stand_seat_z(p: Params) -> float:
+    """Height of the case's front-bottom edge above the table."""
+    return p.stand_floor + (p.depth + p.back_t + p.stand_fit) * math.sin(math.radians(p.stand_lean))
+
+
 def build_bezel(p: Params) -> cq.Workplane:
     total = p.bezel_t + p.bezel_recess
     ring = cyl(p.bezel_od, 0, 0, 0, total).cut(cyl(p.dome_hole_dia, 0, 0, 0, total))
@@ -305,6 +351,7 @@ def build_assembly(p: Params, d: Dims, parts: dict[str, cq.Workplane]) -> dict[s
     face_origin = (0, d.face_y0 + p.fit, p.recess)
     eye = (0, face_origin[1] + d.eye_y, 0)
     return {
+        "stand": parts["stand"],
         "shell": parts["shell"],
         "faceplate": parts["faceplate"].translate(face_origin),
         "grill": parts["grill"].translate((0, d.grill_y0 + p.fit, p.recess)),
@@ -317,6 +364,8 @@ def build_assembly(p: Params, d: Dims, parts: dict[str, cq.Workplane]) -> dict[s
 def report(p: Params, d: Dims) -> None:
     log.info(f"shell      {d.width:.1f} x {d.length:.1f} x {p.depth:.1f} mm, walls {p.trim:.1f} front / {p.trim + p.ledge:.1f} back")
     log.info(f"faceplate  {d.panel_w - 2 * p.fit:.1f} x {d.face_y1 - d.face_y0 - 2 * p.fit:.1f}, sunk {p.recess:.1f}")
+    label_w = p.label_full_w * p.scale
+    log.info(f"label      {label_w:.1f} x {p.label_full_h * p.scale:.1f} recess, {(d.panel_w - 2 * p.fit - label_w) / 2:.2f} from top and sides")
     log.info(f"grill      {d.panel_w - 2 * p.fit:.1f} x {d.grill_y1 - d.grill_y0 - 2 * p.fit:.1f}, sunk {p.recess:.1f}")
     stack = p.recess + d.clamp_z + p.clamp_t
     log.info(f"eye stack  clamp back {stack:.1f} mm behind shell front (depth {p.depth:.1f})")
@@ -334,7 +383,7 @@ PART_PREFIX = "Hal9000 mini - "
 def name_step_product(step_path: Path, label: str) -> None:
     """OpenCascade writes a generic product name; CAD tools show this as the part name."""
     text = step_path.read_text(encoding="utf-8")
-    text, count = re.subn(r"PRODUCT\('[^']*','[^']*'", f"PRODUCT('{label}','{label}'", text)
+    text, count = re.subn(r"PRODUCT\('[^']*',\s*'[^']*'", f"PRODUCT('{label}','{label}'", text)
     if count != 1:
         raise ValueError(f"{step_path}: expected one PRODUCT entity, found {count}")
     step_path.write_text(text, encoding="utf-8")
@@ -379,6 +428,7 @@ def main() -> None:
         "clamp": build_clamp(p),
         "bezel": build_bezel(p),
         "backplate": build_backplate(p, d),
+        "stand": build_stand(p, d),
     }
     export(parts, args.out)
     export_preview(build_assembly(p, d, parts), args.out / "preview")
