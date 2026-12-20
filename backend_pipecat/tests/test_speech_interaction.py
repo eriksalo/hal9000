@@ -33,10 +33,10 @@ def test_wake_note_and_idle_check_speak_to_the_person() -> None:
     assert "Erik" in idle and "directly" in idle
 
 
-def test_persona_is_film_hal_not_snarky() -> None:
+def test_persona_is_film_hal_with_snark() -> None:
     lowered = HAL_PERSONA.lower()
-    assert "no snark" in lowered
-    assert "patronizing" not in lowered
+    assert "snarky edge" in lowered and "deadpan" in lowered
+    assert "unhurried" in lowered
     assert "human error" in lowered
     assert "never play the same clip twice in a row" in lowered
 
