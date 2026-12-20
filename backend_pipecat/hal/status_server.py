@@ -407,6 +407,8 @@ def create_status_app(ctx: "AppContext") -> web.Application:
             web.post("/api/hal/devices/approve", _device_approve),
             web.post("/api/hal/devices/forget", _device_forget),
             web.post("/api/hal/start", _start),
+            web.post("/api/hal/wake/training", _wake_training),
+            web.get("/api/hal/wake/training", _wake_training_peak),
             web.post("/api/hal/end", _end),
         ]
     )
@@ -647,6 +649,33 @@ async def _start(request: web.Request) -> web.Response:
     except RuntimeError as exc:  # headless with no device connected: nothing to talk through
         return web.json_response({"status": "unavailable", "error": str(exc), "name": name}, status=503)
     return web.json_response({"status": "started" if started else "busy", "name": name})
+
+
+MAX_WAKE_TRAINING_SECS = 1800.0
+
+
+async def _wake_training(request: web.Request) -> web.Response:
+    """Turn wake training mode on for ``seconds`` (0 = off): score but never fire."""
+    ctx: AppContext = request.app["ctx"]
+    if ctx.wake is None:
+        return web.json_response({"error": "wake word is not enabled"}, status=409)
+    body = await request.json() if request.can_read_body else {}
+    try:
+        seconds = min(MAX_WAKE_TRAINING_SECS, max(0.0, float(body.get("seconds", 0))))
+    except (TypeError, ValueError):
+        return web.json_response({"error": "seconds must be a number"}, status=400)
+    ctx.wake.set_training(seconds)
+    return web.json_response({"training": ctx.wake.training, "seconds": seconds, "armed": ctx.wake.armed})
+
+
+async def _wake_training_peak(request: web.Request) -> web.Response:
+    """The live model's peak score since the last call (resets it)."""
+    ctx: AppContext = request.app["ctx"]
+    if ctx.wake is None:
+        return web.json_response({"error": "wake word is not enabled"}, status=409)
+    return web.json_response(
+        {"training": ctx.wake.training, "peak": round(ctx.wake.take_training_peak(), 3), "armed": ctx.wake.armed}
+    )
 
 
 async def _end(request: web.Request) -> web.Response:

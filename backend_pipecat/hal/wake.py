@@ -111,6 +111,10 @@ class WakeWordListener:
         self.last_score = 0.0
         self._debug_peak = 0.0
         self._debug_fired = False
+        # Training mode (scripts/record_wake.py): keep reading and scoring exactly as
+        # when live, but never fire, so "Hello, HAL" can be recorded with HAL running.
+        self._training_until = 0.0
+        self._training_peak = 0.0
         self._hb_last = 0.0
         self._hb_frames = 0
         self._hb_rms = 0.0
@@ -130,6 +134,24 @@ class WakeWordListener:
     @property
     def armed(self) -> bool:
         return self._enabled.is_set() and not self._stop.is_set()
+
+    # ---- training mode ---------------------------------------------------------
+
+    @property
+    def training(self) -> bool:
+        return time.monotonic() < self._training_until
+
+    def set_training(self, seconds: float) -> None:
+        """Suppress firing for ``seconds`` (0 ends it). It always expires by itself."""
+        self._training_until = time.monotonic() + max(0.0, seconds)
+        self._training_peak = 0.0
+        self._above = 0
+        logger.info(f"Wake training mode {'on for ' + format(seconds, '.0f') + 's' if seconds > 0 else 'off'}")
+
+    def take_training_peak(self) -> float:
+        """Highest score since the last call: how the live model rated the last take."""
+        peak, self._training_peak = self._training_peak, 0.0
+        return peak
 
     # ---- lifecycle -------------------------------------------------------------
 
@@ -285,6 +307,9 @@ class WakeWordListener:
         if self.config.debug_scores:
             self._heartbeat(samples, score)
             self._debug_watch(score)
+        if self.training:
+            self._training_peak = max(self._training_peak, score)
+            return False
         if score < self.config.threshold:
             self._above = 0
             return False

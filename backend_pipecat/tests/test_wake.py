@@ -163,3 +163,18 @@ def test_resolver_option_set_on_import():
     import hal  # noqa: F401
 
     assert "single-request-reopen" in os.environ["RES_OPTIONS"]
+
+
+def test_training_mode_scores_without_firing(monkeypatch):
+    listener, fires = make_listener([0.95, 0.4, 0.97], monkeypatch, threshold=0.5)
+    listener.set_training(60)
+    assert listener.training
+    assert listener.process(FRAME) is False
+    assert listener.process(FRAME) is False
+    assert fires == []
+    assert listener.take_training_peak() == 0.95
+    assert listener.take_training_peak() == 0.0  # reading it resets it
+    listener.set_training(0)
+    assert not listener.training
+    assert listener.process(FRAME) is True
+    assert len(fires) == 1
