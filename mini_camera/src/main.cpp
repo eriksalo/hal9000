@@ -106,10 +106,17 @@ static bool init_camera() {
   return true;
 }
 
+// The factory MAC, read from eFuse: WiFi.macAddress() is all zeros until the radio is up.
+static String factory_mac() {
+  uint64_t raw = ESP.getEfuseMac();
+  const uint8_t *b = (const uint8_t *)&raw;
+  char text[18];
+  snprintf(text, sizeof(text), "%02x:%02x:%02x:%02x:%02x:%02x", b[0], b[1], b[2], b[3], b[4], b[5]);
+  return String(text);
+}
+
 static void start_wifi() {
   WiFi.mode(WIFI_STA);
-  device_id = WiFi.macAddress();  // all zeros until the radio is up
-  device_id.toLowerCase();
   WiFi.setHostname(HOSTNAME);
   WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASS);
@@ -194,6 +201,7 @@ void setup() {
   Serial.begin(115200);
   delay(300);
   Serial.println("\nmini HAL camera");
+  device_id = factory_mac();
 
   if (is_https()) {
 #ifdef HAL_ROOT_CA
