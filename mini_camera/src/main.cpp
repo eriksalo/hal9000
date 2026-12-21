@@ -108,6 +108,8 @@ static bool init_camera() {
 
 static void start_wifi() {
   WiFi.mode(WIFI_STA);
+  device_id = WiFi.macAddress();  // all zeros until the radio is up
+  device_id.toLowerCase();
   WiFi.setHostname(HOSTNAME);
   WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASS);
@@ -192,9 +194,6 @@ void setup() {
   Serial.begin(115200);
   delay(300);
   Serial.println("\nmini HAL camera");
-
-  device_id = WiFi.macAddress();
-  device_id.toLowerCase();
 
   if (is_https()) {
 #ifdef HAL_ROOT_CA
