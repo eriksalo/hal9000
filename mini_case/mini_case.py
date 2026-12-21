@@ -86,6 +86,8 @@ class Params:
     grill_margin: float = 2.0
 
     # Speaker: body sits against the grill back, side tabs bolt to posts.
+    mic_port_dia: float = 2.0
+    mic_port_radius: float = 34.0  # from the eye centre; bezel recess edge is at 31.2
     speaker_w: float = 28.0
     speaker_h: float = 31.0
     speaker_d: float = 16.0
@@ -262,6 +264,18 @@ def post_positions(p: Params) -> list[tuple[float, float]]:
     return [(-p.post_radius, 0.0), (p.post_radius, 0.0), (0.0, p.post_radius)]
 
 
+def mic_ports(p: Params) -> list[tuple[float, float]]:
+    """Sound holes just outside the bezel, on the ray from the eye centre through each mic.
+
+    The mics sit under the glass, so the holes feed the cavity behind the faceplate.
+    """
+    ports = []
+    for mx, my in MIC_XY:
+        k = p.mic_port_radius / math.hypot(mx, my)
+        ports.append((mx * k, my * k))
+    return ports
+
+
 def build_faceplate(p: Params, d: Dims) -> cq.Workplane:
     length = d.face_y1 - d.face_y0 - 2 * p.fit
     ey = d.eye_y
@@ -276,6 +290,8 @@ def build_faceplate(p: Params, d: Dims) -> cq.Workplane:
     plate = plate.cut(cyl(p.flange_pocket_dia, 0, ey, p.bezel_recess + p.eye_lip_t, collar_top))
     for px, py in post_positions(p):
         plate = plate.cut(cyl(p.pilot_dia, px, ey + py, post_top - 8.0, post_top))
+    for mx, my in mic_ports(p):
+        plate = plate.cut(cyl(p.mic_port_dia, mx, ey + my, 0, p.panel_t))
     label_w, label_h = p.label_full_w * p.scale, p.label_full_h * p.scale
     margin = (d.panel_w - 2 * p.fit - label_w) / 2  # same gap to the top as to each side
     label_y1 = length - margin
