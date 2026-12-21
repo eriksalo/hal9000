@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>HAL 9000 - how to talk to it, and what is inside</title>
+<style>
+  @page { size: 11in 8.5in; margin: 0; }
+  :root { --red: #c8141e; --blue: #2f8fdf; --ink: #15171a; --mute: #5a6068; --line: #d5d8dc; --panel: #f3f4f5; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 11in; height: 8.5in; }
+  body { font-family: "Segoe UI", Arial, sans-serif; color: var(--ink); font-size: 9pt; line-height: 1.27;
+         -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .page { width: 11in; height: 8.5in; padding: 0.3in 0.4in 0.24in; display: flex; flex-direction: column; overflow: hidden; }
+  header { display: flex; align-items: stretch; height: 0.56in; margin-bottom: 0.15in; flex: none; }
+  .badge { display: flex; font-family: Bahnschrift, "Arial Narrow", sans-serif; font-stretch: condensed; font-size: 27pt; font-weight: 600; letter-spacing: 0.02em; }
+  .badge span { display: flex; align-items: center; padding: 0 0.16in; color: #fff; }
+  .badge .a { background: var(--blue); }
+  .badge .b { background: #000; }
+  header .tag { flex: 1; display: flex; align-items: center; padding-left: 0.22in; border-bottom: 2px solid #000; font-size: 13pt; color: var(--mute); }
+  header .tag b { color: var(--ink); font-weight: 600; margin-right: 0.5em; }
+  main { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 0.3in; min-height: 0; }
+  h2 { font-family: Bahnschrift, "Arial Narrow", sans-serif; font-size: 10pt; letter-spacing: 0.14em; text-transform: uppercase; color: var(--red); margin-bottom: 0.06in; }
+  section + section { margin-top: 0.12in; }
+
+  /* left: instructions */
+  .left { display: flex; flex-direction: column; border-right: 1px solid var(--line); padding-right: 0.3in; }
+  ol.steps { list-style: none; counter-reset: s; }
+  ol.steps li { counter-increment: s; display: grid; grid-template-columns: 0.34in 1fr; gap: 0.1in; padding: 0.05in 0; border-top: 1px solid var(--line); }
+  ol.steps li:first-child { border-top: 0; padding-top: 0; }
+  ol.steps li::before { content: counter(s); width: 0.34in; height: 0.34in; border-radius: 50%; background: #000; color: #fff;
+        display: flex; align-items: center; justify-content: center; font: 600 13pt Bahnschrift, Arial, sans-serif; }
+  .steps h3 { font-size: 11.5pt; font-weight: 600; line-height: 1.2; margin-bottom: 0.02in; }
+  .steps p { color: #2c3035; }
+  .say { color: var(--red); font-weight: 600; white-space: nowrap; }
+  .try { display: grid; grid-template-columns: 1fr 1fr; gap: 0.045in 0.18in; }
+  .try div { border-left: 3px solid var(--red); padding-left: 0.09in; }
+  .try q { font-weight: 600; quotes: "\201C" "\201D"; display: block; white-space: nowrap; }
+  .try span { color: var(--mute); font-size: 8.2pt; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0.14in; margin-top: auto; padding-top: 0.1in; }
+  .note { background: var(--panel); border-radius: 4px; padding: 0.07in 0.1in; font-size: 8.2pt; line-height: 1.24; }
+  .note h2 { margin-bottom: 0.05in; }
+  .note ul { list-style: none; }
+  .note li { padding-left: 0.13in; text-indent: -0.13in; }
+  .note li + li { margin-top: 0.02in; }
+  .note li::before { content: "\2013\00a0"; color: var(--mute); }
+  .eye { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.1in; }
+  .eye div { display: flex; align-items: center; gap: 0.06in; font-size: 8.6pt; line-height: 1.15; white-space: nowrap; }
+  .eye i { flex: none; width: 0.24in; height: 0.24in; border-radius: 50%; border: 2px solid #9aa0a6; }
+  .eye span span { display: block; color: var(--mute); font-size: 7.8pt; }
+
+  /* right: hardware + software */
+  .right { display: flex; flex-direction: column; min-height: 0; }
+  .hw { display: grid; grid-template-columns: 1.6in 1fr; gap: 0.17in; }
+  .photo { position: relative; width: 1.6in; height: 3.835in; border-radius: 4px; overflow: hidden; background: #000; }
+  .photo img, .photo svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  dl.parts { display: grid; grid-template-columns: 0.24in 1fr; gap: 0.06in 0.08in; align-content: space-between; }
+  dl.parts dt { width: 0.22in; height: 0.22in; border-radius: 50%; background: var(--red); color: #fff; font: 600 10pt Bahnschrift, Arial, sans-serif;
+        display: flex; align-items: center; justify-content: center; margin-top: 0.01in; }
+  dl.parts dt.in { background: #000; font-size: 6.5pt; letter-spacing: 0.03em; }
+  dl.parts dd b { display: block; font-weight: 600; font-size: 9.8pt; line-height: 1.2; }
+  dl.parts dd { font-size: 8.5pt; color: #2c3035; line-height: 1.25; }
+  dl.parts dd em { font-style: normal; color: var(--mute); }
+  .flow { display: flex; align-items: center; flex-wrap: nowrap; gap: 0.04in; margin-bottom: 0.06in; font-size: 7.8pt; }
+  .flow span { border: 1px solid #000; border-radius: 3px; padding: 0.03in 0.06in; white-space: nowrap; line-height: 1.15; text-align: center; }
+  .flow span.cloud { border-color: var(--blue); background: #eaf4fd; }
+  .flow b { color: var(--mute); font-weight: 400; }
+  table { border-collapse: collapse; width: 100%; font-size: 8.4pt; }
+  td { padding: 0.024in 0; vertical-align: top; border-top: 1px solid var(--line); line-height: 1.26; }
+  tr:first-child td { border-top: 0; }
+  td:first-child { width: 0.74in; font-weight: 600; white-space: nowrap; }
+  td .w { font-size: 6.8pt; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; border-radius: 2px; padding: 0 0.04in; margin-left: 0.04in; white-space: nowrap; }
+  .w.pi { background: #000; color: #fff; }
+  .w.cl { background: var(--blue); color: #fff; }
+  footer { flex: none; margin-top: 0.08in; padding-top: 0.045in; border-top: 1px solid var(--line); display: flex; justify-content: space-between; font-size: 8pt; color: var(--mute); }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <div class="badge"><span class="a">HAL</span><span class="b">9000</span></div>
+    <div class="tag"><b>A talking computer that sees you, hears you and remembers you.</b> Go ahead, say hello.</div>
+  </header>
+
+  <main>
+    <div class="left">
+      <section>
+        <h2>How to talk to HAL</h2>
+        <ol class="steps">
+          <li><div><h3>Stand in front of the eye</h3>
+            <p>Within a few steps, facing it. HAL hears poorly from across the room.</p></div></li>
+          <li><div><h3>Say <span class="say">&ldquo;Hello, HAL.&rdquo;</span></h3>
+            <p>Clearly, at an even pace. HAL answers within a second or two. If nothing happens, step closer and say it again.</p></div></li>
+          <li><div><h3>Just talk</h3>
+            <p>Speak normally, one person at a time. <b>Wait until HAL has finished speaking</b> before you reply: it does not listen while it talks. A short pause before it answers is normal.</p></div></li>
+          <li><div><h3>If HAL does not know you</h3>
+            <p>It will ask your name. Tell it, and it will recognise your face and greet you by name next time.</p></div></li>
+          <li><div><h3>Say <span class="say">&ldquo;Goodbye&rdquo;</span> or <span class="say">&ldquo;Not now, HAL&rdquo;</span> to finish</h3>
+            <p>Walking away or a long silence also ends it. Say &ldquo;Hello, HAL&rdquo; to start again.</p></div></li>
+        </ol>
+      </section>
+
+      <section>
+        <h2>Things to try</h2>
+        <div class="try">
+          <div><q>Open the pod bay doors, HAL.</q><span>You know how this goes.</span></div>
+          <div><q>What do you see?</q><span>HAL looks through its camera.</span></div>
+          <div><q>What&rsquo;s the weather tomorrow?</q><span>HAL searches the web.</span></div>
+          <div><q>What do you remember about me?</q><span>Works from your second visit.</span></div>
+          <div><q>What time is it?</q><span>Date and time.</span></div>
+          <div><q>Turn your volume down.</q><span>Or up.</span></div>
+        </div>
+      </section>
+
+      <section>
+        <h2>What the eye is telling you</h2>
+        <div class="eye">
+          <div><i style="background:radial-gradient(circle,#ffb0a0 0 10%,#c8141e 35%,#3a0508 78%)"></i><span>Slow pulse<span>idle, waiting</span></span></div>
+          <div><i style="background:radial-gradient(circle,#fff 0 12%,#ff2a2a 38%,#7a0a0e 80%)"></i><span>Bright red<span>listening</span></span></div>
+          <div><i style="background:radial-gradient(circle,#fff6c0 0 12%,#e0a81e 40%,#5a3c05 80%)"></i><span>Gold<span>thinking</span></span></div>
+          <div><i style="background:radial-gradient(circle,#fff0d0 0 12%,#ff8a1e 40%,#6a2a05 80%)"></i><span>Amber flicker<span>speaking</span></span></div>
+        </div>
+      </section>
+
+      <div class="two">
+        <div class="note">
+          <h2>Good to know</h2>
+          <ul>
+            <li>HAL has a camera and recognises faces. The name under the eye is who it sees.</li>
+            <li>It remembers what you tell it.</li>
+            <li>Speech goes to cloud services only during a conversation, never while idle.</li>
+          </ul>
+        </div>
+        <div class="note">
+          <h2>If it is not working</h2>
+          <ul>
+            <li>No answer: move closer, face the eye, speak up.</li>
+            <li>It talks over you: let it finish first.</li>
+            <li>Eye dark or frozen: find its owner. HAL would call it human error.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="right">
+      <section>
+        <h2>The hardware</h2>
+        <div class="hw">
+          <div class="photo">
+            <img src="hal_device.jpg" alt="HAL 9000 device: tall black faceplate with label, camera pinhole, domed red eye, speaker grille and a round microphone puck on the base">
+            <svg viewBox="0 0 680 1630" preserveAspectRatio="none" font-family="Bahnschrift, Arial, sans-serif" font-weight="600" font-size="46" text-anchor="middle">
+              <g stroke="#fff" stroke-width="5" fill="none">
+                <path d="M368 388 L598 388"/>
+                <path d="M505 760 L598 700"/>
+                <path d="M480 1090 L598 1090"/>
+                <path d="M520 1330 L598 1290"/>
+              </g>
+              <g fill="#fff"><circle cx="352" cy="388" r="9"/><circle cx="497" cy="765" r="9"/><circle cx="470" cy="1090" r="9"/><circle cx="512" cy="1334" r="9"/></g>
+              <g fill="#c8141e" stroke="#fff" stroke-width="5">
+                <circle cx="628" cy="388" r="38"/><circle cx="628" cy="700" r="38"/><circle cx="628" cy="1090" r="38"/><circle cx="628" cy="1290" r="38"/>
+              </g>
+              <g fill="#fff"><text x="628" y="405">1</text><text x="628" y="717">2</text><text x="628" y="1107">3</text><text x="628" y="1307">4</text></g>
+            </svg>
+          </div>
+          <dl class="parts">
+            <dt>1</dt><dd><b>Camera</b>Raspberry Pi Camera Module (OV5647, 5&nbsp;MP) behind the pinhole. Finds and recognises faces, and answers &ldquo;what do you see?&rdquo;</dd>
+            <dt>2</dt><dd><b>The eye</b>2.1&Prime; round 480&times;480 display under a dome lens, driven by its own ESP32-S3 microcontroller. Animates HAL&rsquo;s state and mood, and shows who it sees.</dd>
+            <dt>3</dt><dd><b>Speaker</b>Visaton 4&nbsp;&Omega; full-range driver behind the grille, powered by the 5&nbsp;W amplifier on the microphone board.</dd>
+            <dt>4</dt><dd><b>Microphones</b>Seeed ReSpeaker XVF3800 four-microphone array in the base. Does beamforming, noise suppression and echo cancellation in hardware.</dd>
+            <dt class="in">PI</dt><dd><b>The computer</b>Raspberry Pi 5 with a Hailo-10H AI accelerator <em>(reserved for offline use)</em>. Runs the wake word, face recognition, memory and the conversation pipeline. All of it sits in a 3D-printed case that needs only power and Wi-Fi.</dd>
+          </dl>
+        </div>
+      </section>
+
+      <section>
+        <h2>The software</h2>
+        <div class="flow">
+          <span>Your<br>voice</span><b>&rarr;</b><span>Wake<br>word</span><b>&rarr;</b><span class="cloud">Speech<br>to text</span><b>&rarr;</b><span class="cloud">Claude<br>thinks</span><b>&rarr;</b><span class="cloud">HAL&rsquo;s<br>voice</span><b>&rarr;</b><span>Speaker<br>+ eye</span>
+          <b style="margin-left:auto;font-size:7.6pt;text-align:right;line-height:1.2">boxed blue =<br>cloud service</b>
+        </div>
+        <table>
+          <tr><td>Wake word</td><td>openWakeWord, custom-trained on &ldquo;Hello, HAL&rdquo;. Pipecat (Python) then runs the live conversation. <span class="w pi">on the Pi</span></td></tr>
+          <tr><td>Ears</td><td>Deepgram Flux turns speech into text and decides when you have finished. <span class="w cl">cloud</span></td></tr>
+          <tr><td>Brain</td><td>Anthropic Claude Opus 5.5 holds the conversation and uses tools (web search, camera, memory, clock). Claude Haiku 5.5 handles side jobs. <span class="w cl">cloud</span></td></tr>
+          <tr><td>Voice</td><td>Cartesia Sonic voice clone, plus original film clips for the famous lines. <span class="w cl">cloud</span></td></tr>
+          <tr><td>Vision</td><td>dlib face recognition from the camera. <span class="w pi">on the Pi</span></td></tr>
+          <tr><td>Memory</td><td>Per-person profiles, HAL&rsquo;s own notes and a mem0 semantic store. <span class="w pi">on the Pi</span></td></tr>
+          <tr><td>Eye</td><td>Custom ESP32 firmware (LVGL): four states, six moods, blinks and gaze. <span class="w pi">ESP32</span></td></tr>
+        </table>
+      </section>
+    </div>
+  </main>
+
+  <footer><span>Built by Erik Salo &middot; inspired by <i>2001: A Space Odyssey</i></span><span>github.com/eriksalo/hal9000</span></footer>
+</div>
+</body>
+</html>
