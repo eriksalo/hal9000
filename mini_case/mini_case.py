@@ -91,8 +91,9 @@ class Params:
     speaker_d: float = 16.0
     speaker_tab_t: float = 3.0  # tabs centred on the depth
     speaker_hole_offset: float = 5.0  # hole centre from the body side
-    speaker_pilot: float = 2.1  # M2.5 self-tapping into plastic
-    speaker_post_dia: float = 6.5
+    speaker_insert_dia: float = 4.0  # hole for an M2.5 heat-set insert (OD ~4.6, up to 5.7 long)
+    speaker_post_dia: float = 8.0  # rib width
+    speaker_rib_gap: float = 0.5  # rib front to grill back
     speaker_gap: float = 0.2  # speaker front to grill back
 
     # Backplate: caps the shell back, tabs snap into a second groove.
@@ -201,9 +202,9 @@ def build_shell(p: Params, d: Dims) -> cq.Workplane:
     return shell.union(speaker_mounts(p, d))
 
 
-def speaker_tab_back_z(p: Params) -> float:
-    """Rear face of the speaker tabs, behind the shell front, with the speaker against the grill."""
-    return p.recess + p.panel_t + (p.speaker_d + p.speaker_tab_t) / 2
+def speaker_tab_front_z(p: Params) -> float:
+    """Front face of the speaker tabs, behind the shell front."""
+    return p.recess + p.panel_t + p.speaker_gap + (p.speaker_d - p.speaker_tab_t) / 2
 
 
 def speaker_holes(p: Params, d: Dims) -> list[tuple[float, float]]:
@@ -213,18 +214,30 @@ def speaker_holes(p: Params, d: Dims) -> list[tuple[float, float]]:
     return [(-x, y), (x, y)]
 
 
-def speaker_mounts(p: Params, d: Dims) -> cq.Workplane:
-    """Two ribs rising from the shell's bottom wall behind the speaker tabs.
+def gusset(x0: float, x1: float, y_wall: float, toward: int, z0: float, z1: float) -> cq.Workplane:
+    """45 degree wedge on a wall at y_wall, so the rib above it prints without support."""
+    run = z1 - z0
+    profile = [(y_wall, z0), (y_wall + toward * run, z0), (y_wall, z1)]
+    return cq.Workplane("YZ").polyline(profile).close().extrude(x1 - x0).translate((x0, 0, 0))
 
-    They run to the back edge, so they print flat on the bed. Screws go in from the front.
+
+def speaker_mounts(p: Params, d: Dims) -> cq.Workplane:
+    """Two ribs in front of the speaker tabs, from the bottom wall up to the divider.
+
+    The speaker drops in from the back and M2.5 screws go through its tabs into
+    heat-set inserts in the ribs. Gussets at both ends leave a short bridge when
+    the shell is printed back-edge-down.
     """
-    z0 = speaker_tab_back_z(p) + p.speaker_gap
-    y_wall = p.trim + p.ledge - 0.5  # overlap into the bottom wall
+    z0 = p.recess + p.panel_t + p.speaker_rib_gap
+    z1 = speaker_tab_front_z(p)
+    y_lo, y_hi = p.trim + p.ledge, d.grill_y1 - p.ledge
     half = p.speaker_post_dia / 2
     mounts = cq.Workplane("XY")
     for x, y in speaker_holes(p, d):
-        rib = box(x - half, x + half, y_wall, y, z0, p.depth).union(cyl(p.speaker_post_dia, x, y, z0, p.depth))
-        mounts = mounts.add(rib.cut(cyl(p.speaker_pilot, x, y, z0, p.depth)))
+        rib = box(x - half, x + half, y_lo - 0.5, y_hi + 0.5, z0, z1)
+        rib = rib.union(gusset(x - half, x + half, y_lo - 0.5, 1, z1, p.depth))
+        rib = rib.union(gusset(x - half, x + half, y_hi + 0.5, -1, z1, p.depth))
+        mounts = mounts.add(rib.cut(cyl(p.speaker_insert_dia, x, y, z0, z1)))
     return mounts.combine()
 
 
@@ -386,8 +399,8 @@ def report(p: Params, d: Dims) -> None:
     if stack + 1.6 > p.depth:
         log.warning("clamp screw heads will stand proud of the shell back; increase --depth")
     speaker_back = p.recess + p.panel_t + p.speaker_gap + p.speaker_d
-    mount_z = speaker_tab_back_z(p) + p.speaker_gap
-    log.info(f"speaker    back {speaker_back:.1f} mm behind shell front, shell ribs z {mount_z:.1f}..{p.depth:.1f}")
+    rib_z0, rib_z1 = p.recess + p.panel_t + p.speaker_rib_gap, speaker_tab_front_z(p)
+    log.info(f"speaker    back {speaker_back:.1f} mm behind shell front, ribs z {rib_z0:.1f}..{rib_z1:.1f} ({rib_z1 - rib_z0:.1f} thick)")
     if speaker_back > p.depth:
         log.warning("speaker will stand proud of the shell back; increase --depth")
 
