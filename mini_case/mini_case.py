@@ -1,4 +1,4 @@
-"""Parametric mini HAL 9000 case: shell, faceplate, grill, eye clamp, bezel, backplate, stand.
+"""Parametric mini HAL 9000 case: shell, faceplate, grill, eye clamp, camera clip, bezel, backplate, stand.
 
 Panels, clamp, bezel and backplate are modelled in print orientation: visible face
 on the bed (z=0), +z toward the back of the case. The shell shares that frame but
@@ -88,6 +88,25 @@ class Params:
     # Speaker: body sits against the grill back, side tabs bolt to posts.
     mic_port_dia: float = 2.0
     mic_port_radius: float = 34.0  # from the eye centre; bezel recess edge is at 31.2
+    # Camera: Seeed XIAO ESP32S3 Sense behind the faceplate, lens looking through a
+    # small hole between the eye and the label. The camera head sits in a pocket
+    # with the rest of the stack (expansion board, XIAO) behind it, held by a strap
+    # on two posts. Stack and head sizes are from the vendor's figures, not from a
+    # measured part: check them with calipers before printing.
+    cam_pos: float = 0.5  # lens centre, fraction of the way from the bezel edge to the label
+    cam_head: float = 8.0  # camera head, square
+    cam_head_fit: float = 0.3  # clearance per side in the pocket
+    cam_skin: float = 0.8  # faceplate left in front of the lens
+    cam_aperture_dia: float = 4.0  # hole at the lens; flares to 5.6 at the front
+    cam_boss_h: float = 3.0  # locating walls behind the panel back
+    cam_boss_wall: float = 1.6
+    cam_flex_w: float = 6.5  # slots in the boss for the flex, toward and away from the eye
+    cam_stack_h: float = 15.0  # lens front to the back of the XIAO
+    cam_post_spacing: float = 30.0  # strap posts, either side of the 17.8 mm wide boards
+    cam_clip_w: float = 8.0
+    cam_clip_t: float = 1.2  # thin on purpose: it flexes over a slightly tall stack
+    cam_screw_head: float = 1.3  # M2 pan head
+
     speaker_w: float = 28.0
     speaker_h: float = 31.0
     speaker_d: float = 16.0
@@ -133,6 +152,7 @@ class Dims:
     glass_z: float  # display glass front, behind the faceplate front
     clamp_z: float  # clamp seat (standoff ends), behind the faceplate front
     eye_y: float  # eye centre in faceplate coordinates
+    cam_y: float  # camera lens centre in faceplate coordinates
 
 
 def derive(p: Params) -> Dims:
@@ -143,6 +163,10 @@ def derive(p: Params) -> Dims:
     face_y0 = 2 * p.trim + grill_vis
     face_y1 = length - p.trim
     glass_z = p.bezel_recess + p.eye_lip_t + DOME_FLANGE_T
+    face_len = face_y1 - face_y0 - 2 * p.fit
+    eye_y = face_len * p.eye_pos
+    bezel_top = eye_y + p.bezel_od / 2
+    label_bottom = face_len - label_margin(p, width - 2 * p.trim) - p.label_full_h * p.scale
     return Dims(
         width=width,
         length=length,
@@ -157,8 +181,14 @@ def derive(p: Params) -> Dims:
         groove_z=p.recess + p.panel_t + p.tab_bump_z,
         glass_z=glass_z,
         clamp_z=glass_z + STANDOFF_END_Z,
-        eye_y=(face_y1 - face_y0 - 2 * p.fit) * p.eye_pos,
+        eye_y=eye_y,
+        cam_y=bezel_top + (label_bottom - bezel_top) * p.cam_pos,
     )
+
+
+def label_margin(p: Params, panel_w: float) -> float:
+    """Gap from the label recess to the faceplate top, the same as to each side."""
+    return (panel_w - 2 * p.fit - p.label_full_w * p.scale) / 2
 
 
 def box(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float) -> cq.Workplane:
@@ -276,6 +306,51 @@ def mic_ports(p: Params) -> list[tuple[float, float]]:
     return ports
 
 
+def cam_post_top(p: Params) -> float:
+    """Top of the strap posts above the faceplate front: level with the back of the XIAO."""
+    return p.cam_skin + p.cam_stack_h
+
+
+def cam_post_positions(p: Params, d: Dims) -> list[tuple[float, float]]:
+    half = p.cam_post_spacing / 2
+    return [(-half, d.cam_y), (half, d.cam_y)]
+
+
+def camera_mount(p: Params, d: Dims) -> cq.Workplane:
+    """Boss that locates the camera head, and two posts for the strap behind the boards."""
+    outer = p.cam_head / 2 + p.cam_head_fit + p.cam_boss_wall
+    mount = box(-outer, outer, d.cam_y - outer, d.cam_y + outer, p.panel_t, p.panel_t + p.cam_boss_h)
+    for px, py in cam_post_positions(p, d):
+        mount = mount.union(cyl(p.post_dia, px, py, p.panel_t, cam_post_top(p)))
+    return mount
+
+
+def camera_cuts(p: Params, d: Dims) -> cq.Workplane:
+    """Lens aperture, head pocket, flex slots and screw pilots."""
+    inner = p.cam_head / 2 + p.cam_head_fit
+    outer = inner + p.cam_boss_wall
+    boss_top = p.panel_t + p.cam_boss_h
+    # 45 degree flare, widest at the front, so the skin never shows in the picture
+    r_lens = p.cam_aperture_dia / 2
+    flare = cq.Solid.makeCone(r_lens + p.cam_skin, r_lens, p.cam_skin, pnt=cq.Vector(0, d.cam_y, 0))
+    aperture = cq.Workplane(obj=flare)
+    cuts = aperture.union(box(-inner, inner, d.cam_y - inner, d.cam_y + inner, p.cam_skin, boss_top))
+    cuts = cuts.union(box(-p.cam_flex_w / 2, p.cam_flex_w / 2, d.cam_y - outer, d.cam_y + outer, p.panel_t, boss_top))
+    top = cam_post_top(p)
+    for px, py in cam_post_positions(p, d):
+        cuts = cuts.union(cyl(p.pilot_dia, px, py, top - 8.0, top))
+    return cuts
+
+
+def build_camclip(p: Params) -> cq.Workplane:
+    """Strap across the back of the XIAO; 2x M2x6 self-tapping into the faceplate posts."""
+    half = p.cam_post_spacing / 2 + p.cam_clip_w / 2
+    clip = box(-half, half, -p.cam_clip_w / 2, p.cam_clip_w / 2, 0, p.cam_clip_t)
+    for side in (-1, 1):
+        clip = clip.cut(cyl(p.m2_clear, side * p.cam_post_spacing / 2, 0, 0, p.cam_clip_t))
+    return clip.edges("|Z").fillet(1.5)
+
+
 def build_faceplate(p: Params, d: Dims) -> cq.Workplane:
     length = d.face_y1 - d.face_y0 - 2 * p.fit
     ey = d.eye_y
@@ -292,8 +367,9 @@ def build_faceplate(p: Params, d: Dims) -> cq.Workplane:
         plate = plate.cut(cyl(p.pilot_dia, px, ey + py, post_top - 8.0, post_top))
     for mx, my in mic_ports(p):
         plate = plate.cut(cyl(p.mic_port_dia, mx, ey + my, 0, p.panel_t))
+    plate = plate.union(camera_mount(p, d)).cut(camera_cuts(p, d))
     label_w, label_h = p.label_full_w * p.scale, p.label_full_h * p.scale
-    margin = (d.panel_w - 2 * p.fit - label_w) / 2  # same gap to the top as to each side
+    margin = label_margin(p, d.panel_w)
     label_y1 = length - margin
     plate = plate.cut(box(-label_w / 2, label_w / 2, label_y1 - label_h, label_y1, 0, p.label_depth))
     return plate
@@ -399,6 +475,7 @@ def build_assembly(p: Params, d: Dims, parts: dict[str, cq.Workplane]) -> dict[s
         "faceplate": parts["faceplate"].translate(face_origin),
         "grill": parts["grill"].translate((0, d.grill_y0 + p.fit, p.recess)),
         "clamp": parts["clamp"].translate((eye[0], eye[1], p.recess + d.clamp_z)),
+        "camclip": parts["camclip"].translate((0, face_origin[1] + d.cam_y, p.recess + cam_post_top(p))),
         "bezel": parts["bezel"].translate((eye[0], eye[1], p.recess - p.bezel_t)),
         "backplate": parts["backplate"].rotate((0, 0, 0), (0, 1, 0), 180).translate((0, 0, p.depth + p.back_t)),
     }
@@ -414,6 +491,10 @@ def report(p: Params, d: Dims) -> None:
     log.info(f"eye stack  clamp back {stack:.1f} mm behind shell front (depth {p.depth:.1f})")
     if stack + 1.6 > p.depth:
         log.warning("clamp screw heads will stand proud of the shell back; increase --depth")
+    cam_back = p.recess + cam_post_top(p) + p.cam_clip_t + p.cam_screw_head
+    log.info(f"camera     lens {d.cam_y:.1f} up the faceplate ({d.cam_y - d.eye_y:.1f} above the eye), screw heads {cam_back:.1f} mm behind shell front")
+    if cam_back > p.depth:
+        log.warning("camera strap screws will touch the backplate; reduce cam_stack_h or increase --depth")
     speaker_back = p.recess + p.panel_t + p.speaker_gap + p.speaker_d
     rib_z0, rib_z1 = p.recess + p.panel_t + p.speaker_rib_gap, speaker_tab_front_z(p)
     log.info(f"speaker    back {speaker_back:.1f} mm behind shell front, ribs z {rib_z0:.1f}..{rib_z1:.1f} ({rib_z1 - rib_z0:.1f} thick)")
@@ -470,6 +551,7 @@ def main() -> None:
         "faceplate": build_faceplate(p, d),
         "grill": build_grill(p, d),
         "clamp": build_clamp(p),
+        "camclip": build_camclip(p),
         "bezel": build_bezel(p),
         "backplate": build_backplate(p, d),
         "stand": build_stand(p, d),

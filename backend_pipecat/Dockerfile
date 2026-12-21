@@ -9,10 +9,20 @@ ENV PYTHONUNBUFFERED=1 \
     MEMORY_DIR=/data/memory \
     QDRANT_PATH=/data/memory/qdrant \
     CLIPS_DIR=/data/clips \
+    CAMERA_TYPE=remote \
+    FACE_DATABASE=/data/face_database.json \
     HF_HOME=/data/hf
 
 # hal.config resolves PROJECT_ROOT as the parent of backend_pipecat/.
 WORKDIR /app/backend_pipecat
+
+# dlib (face recognition for the remote camera) builds from source; it gets its
+# own layer so a requirements change does not recompile it.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential cmake \
+    && pip install "setuptools<81" dlib \
+    && apt-get purge -y --auto-remove build-essential cmake \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY requirements-headless.txt .
 RUN pip install --index-url https://download.pytorch.org/whl/cpu torch \

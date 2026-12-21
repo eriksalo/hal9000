@@ -10,11 +10,11 @@ from loguru import logger
 from hal.prompts import VISION_SYSTEM
 
 if TYPE_CHECKING:
-    from hal.vision.camera import Camera
+    from hal.vision.camera import FrameSource
 
 
 class CameraAnalyzer:
-    def __init__(self, client: anthropic.AsyncAnthropic, camera: Camera, *, model: str = "claude-haiku-5-5"):
+    def __init__(self, client: anthropic.AsyncAnthropic, camera: FrameSource, *, model: str = "claude-haiku-5-5"):
         self._client = client
         self._camera = camera
         self._model = model

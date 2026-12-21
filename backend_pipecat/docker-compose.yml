@@ -4,8 +4,8 @@
 #   docker compose up -d --build
 #   docker compose --profile tunnel up -d    # once TUNNEL_TOKEN is in .env
 #
-# /data holds person memory, the mem0 store, film clips (/data/clips) and the
-# embedder model cache. Back it up.
+# /data holds person memory, the mem0 store, known faces, film clips (/data/clips)
+# and the embedder model cache. Back it up.
 
 services:
   hal:
@@ -20,12 +20,15 @@ services:
       MEMORY_DIR: /data/memory
       QDRANT_PATH: /data/memory/qdrant
       CLIPS_DIR: /data/clips
+      # Vision comes from the mini's camera board, which posts frames to :8090.
+      CAMERA_TYPE: remote
+      FACE_DATABASE: /data/face_database.json
     volumes:
       - ${HAL_DATA_DIR:-./data}:/data
     ports:
       # Dashboard and status API, for the LAN only. They have no authentication.
       - "${HAL_BIND:-0.0.0.0}:8080:8080"
-      # Device endpoint (bearer DEVICE_TOKEN), for devices on the LAN.
+      # Device endpoint (bearer DEVICE_TOKEN), for devices and their camera on the LAN.
       - "${HAL_BIND:-0.0.0.0}:8090:8090"
 
   # Cloudflare Tunnel so the device can reach HAL from any network.

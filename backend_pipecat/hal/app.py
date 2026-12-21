@@ -32,7 +32,7 @@ from hal.wake import WakeWordListener, choose_wake_person
 
 if TYPE_CHECKING:  # camera stack (OpenCV, dlib) is imported only when vision is on
     from hal.device.registry import DeviceRegistry
-    from hal.vision.camera import Camera
+    from hal.vision.camera import FrameSource
     from hal.vision.faces import FaceRecognizer
     from hal.vision.presence import PresenceMonitor
 
@@ -65,15 +65,21 @@ class AppContext:
             enabled=config.memory.semantic_enabled,
             recall_limit=config.memory.recall_limit,
         )
-        self.camera: Camera | None = None
+        self.camera: FrameSource | None = None
         self.recognizer: FaceRecognizer | None = None
         self.presence: PresenceMonitor | None = None
         if enable_vision and config.vision.enabled:
-            from hal.vision.camera import Camera
             from hal.vision.faces import FaceRecognizer
             from hal.vision.presence import PresenceMonitor
 
-            self.camera = Camera(config.vision)
+            if config.vision.camera_type == "remote":
+                from hal.vision.remote_camera import RemoteCamera
+
+                self.camera = RemoteCamera(config.vision)
+            else:
+                from hal.vision.camera import Camera
+
+                self.camera = Camera(config.vision)
             self.recognizer = FaceRecognizer(config.vision.face_database, tolerance=config.vision.face_tolerance)
             self.presence = PresenceMonitor(config.vision, camera=self.camera, recognizer=self.recognizer)
             self.presence.on_presence(self._on_presence)
@@ -232,8 +238,9 @@ class AppContext:
         session = self.session
         if session is None:
             # With a wake word, conversations start on the wake phrase, not on
-            # mere presence. Without one, greet whoever arrives.
-            if self.wake is None:
+            # mere presence. Without one, greet whoever arrives, if HAL has a voice
+            # of its own here (a remote device opens its own conversations).
+            if self.wake is None and self.transport_factory is not None:
                 for name in event.arrived:
                     if await self.start_conversation(name):
                         break
@@ -242,6 +249,10 @@ class AppContext:
         if event.arrived or event.departed:
             await session.notify_presence(event.arrived, event.departed)
 
+        # A remote device ends its own conversations, and its camera sees a
+        # narrower slice of the room than its microphone hears.
+        if self.config.headless:
+            return
         partner = session.person_name
         if partner in event.departed and self._departure_timer is None:
             self._departure_timer = asyncio.create_task(self._end_after_departure(session), name="hal-departure")
@@ -276,7 +287,7 @@ class AppContext:
         self.state.last_wake_at = time.time()
         if self.session is not None and not self.session._done.is_set():
             return
-        name = self._wake_person_name()
+        name = self.wake_person_name()
         logger.info(f"Wake word -> starting conversation with {name}")
         # React at once: stop listening for the phrase (a repeat while the session
         # spins up would be swallowed anyway) and wake the eye before any network work.
@@ -292,7 +303,8 @@ class AppContext:
                 if self.wake and (self.session is None or self.session._done.is_set()):
                     self.wake.resume()
 
-    def _wake_person_name(self) -> str:
+    def wake_person_name(self) -> str:
+        """Who HAL should assume just asked for it: a face in view, else the default partner."""
         tracker = self.presence.tracker if self.presence else None
         return choose_wake_person(
             known_present=tracker.present_known() if tracker else [],
@@ -427,6 +439,20 @@ class AppContext:
     def note_esp32(self, remote: str | None) -> None:
         if remote:
             self._esp32_last_seen = (remote, time.time())
+
+    def camera_info(self) -> dict:
+        if self.camera is None:
+            return {"type": "none", "live": False}
+        info = getattr(self.camera, "info", None)
+        return info() if info else {"type": self.config.vision.camera_type, "live": self.camera.latest_frame() is not None}
+
+    def camera_interval_ms(self) -> int:
+        """The pace a remote camera should keep right now."""
+        from hal.vision.remote_camera import frame_interval_ms
+
+        in_conversation = self.session is not None and not self.session._done.is_set()
+        people_present = bool(self.presence and self.presence.tracker.tracked)
+        return frame_interval_ms(self.config.vision, in_conversation=in_conversation, people_present=people_present)
 
     def esp32_info(self) -> dict:
         if not self._esp32_last_seen:

@@ -2,15 +2,17 @@
 """HAL 9000 headless: the brain with no hardware of its own.
 
 Runs in a container (see Dockerfile / docker-compose.yml) and serves a remote
-device that owns the microphone, speaker and screen. No camera, no local-mic
-wake word, no ALSA, no Hailo, no USB display link.
+device that owns the microphone, speaker and screen. No local camera, no
+local-mic wake word, no ALSA, no Hailo, no USB display link. With
+CAMERA_TYPE=remote a camera board (mini_camera/) posts frames to the device
+port, and HAL recognises faces and can look at the room through it.
 
 Serves two listeners:
 
     STATUS_PORT  dashboard and status API (LAN only; no authentication)
-    DEVICE_PORT  for devices: POST /xiaozhi/ota/ (configuration and pairing) and
-                 ws://.../xiaozhi/v1/ (bearer DEVICE_TOKEN); this is the only port
-                 a public tunnel should reach
+    DEVICE_PORT  for devices: POST /xiaozhi/ota/ (configuration and pairing),
+                 ws://.../xiaozhi/v1/ and POST /camera/v1/frame (bearer
+                 DEVICE_TOKEN); this is the only port a public tunnel should reach
 
 A conversation starts when a device connects and ends when either side hangs up.
 """
@@ -39,7 +41,7 @@ async def main() -> None:
     problems = config.validate()
     if problems:
         raise SystemExit("Config problems: " + "; ".join(problems))
-    ctx = AppContext(config, enable_vision=False)
+    ctx = AppContext(config, enable_vision=config.vision.enabled)
     await ctx.start()
     server = await start_status_server(ctx, config.server.host, config.server.status_port)
     device_server = None
@@ -51,6 +53,8 @@ async def main() -> None:
         device_server = await start_device_server(ctx, config.server.host, config.server.device_port)
     else:
         logger.warning("DEVICE_TOKEN is not set; the device endpoint is not being served")
+        if ctx.camera is not None:
+            logger.warning("CAMERA_TYPE=remote but no device endpoint: the camera has nowhere to send frames")
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()

@@ -163,8 +163,8 @@ to use it as the primary ears). hailo-ollama must be running for the offline bra
 
 ## Headless (container brain for the mini)
 
-`hal_headless.py` runs the same brain on a host with no HAL hardware: no camera or
-face recognition, no local-mic wake word, no Hailo, no ALSA volume, no USB display
+`hal_headless.py` runs the same brain on a host with no HAL hardware: no local
+camera, no local-mic wake word, no Hailo, no ALSA volume, no USB display
 link, no echo-mute. `HAL_HEADLESS=true` forces those off whatever else `.env` says.
 It is meant for a Proxmox container serving a remote device (the mini) that owns
 the microphone, speaker and screen.
@@ -175,13 +175,23 @@ docker compose up -d --build              # dashboard on :8080, data in ./data
 docker compose --profile tunnel up -d     # adds cloudflared once TUNNEL_TOKEN is set
 ```
 
-- Dependencies are `requirements-headless.txt` (no OpenCV, dlib, PyAudio or local STT/TTS; Pipecat >= 1.19).
-- `/data` holds person memory, the mem0 store, film clips (`/data/clips`) and the embedder cache.
+- Dependencies are `requirements-headless.txt` (no PyAudio or local STT/TTS; Pipecat >= 1.19).
+  The first image build compiles dlib, which takes several minutes.
+- `/data` holds person memory, the mem0 store, known faces (`/data/face_database.json`),
+  film clips (`/data/clips`) and the embedder cache.
 - The dashboard has no authentication. Keep it on the LAN; never route a public
   tunnel hostname at the whole of port 8080.
 - Devices connect to `ws://<host>:8090/xiaozhi/v1/` with `Authorization: Bearer <DEVICE_TOKEN>`
   and speak the xiaozhi-esp32 WebSocket protocol (`hal/device/`). One connection is one
-  conversation, with `PERSON_NAME`. With no `DEVICE_TOKEN` the endpoint is not served.
+  conversation, with whoever the camera recognises, else `PERSON_NAME`. With no
+  `DEVICE_TOKEN` the endpoint is not served.
+- Vision comes from a camera board (`../mini_camera`, a XIAO ESP32S3 Sense) that posts
+  JPEGs to `POST http://<host>:8090/camera/v1/frame` with the same bearer token.
+  `CAMERA_TYPE=remote` (set by `docker-compose.yml`) turns it on: face recognition, the
+  eye's gaze, `analyze_camera`, and naming an unknown face all work as on the Pi. Each
+  reply tells the camera when to send the next frame (`CAMERA_IDLE_INTERVAL_MS`,
+  `CAMERA_ACTIVE_INTERVAL_MS`); after `CAMERA_STALE_SECS` without one the view counts
+  as empty. The camera never starts or ends a conversation: the device does that.
 - The tunnel's public hostname must point at port 8090 only.
 - Provisioning is the firmware's own: set its OTA URL to `http(s)://<host>/xiaozhi/ota/`
   (`CONFIG_OTA_URL`, or the OTA field on its WiFi setup page). An unknown device shows a

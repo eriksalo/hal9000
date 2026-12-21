@@ -72,3 +72,5 @@ face_database.json
 
 # Headless container data (memory, clips, model cache)
 backend_pipecat/data/
+mini_camera/src/secrets.h
+mini_camera/.pio/

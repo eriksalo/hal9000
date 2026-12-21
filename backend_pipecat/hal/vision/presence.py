@@ -9,7 +9,7 @@ import numpy as np
 from loguru import logger
 
 from hal.config import VisionConfig
-from hal.vision.camera import Camera
+from hal.vision.camera import FrameSource
 from hal.vision.faces import UNKNOWN, FaceLocation, FaceRecognizer
 from hal.vision.tracker import PersonTracker, PresenceEvent
 
@@ -19,7 +19,7 @@ DetectionsCallback = Callable[[list[tuple[str, FaceLocation]], int, int], None]
 
 
 class PresenceMonitor:
-    def __init__(self, config: VisionConfig, *, camera: Camera, recognizer: FaceRecognizer):
+    def __init__(self, config: VisionConfig, *, camera: FrameSource, recognizer: FaceRecognizer):
         self.config = config
         self.camera = camera
         self.recognizer = recognizer
@@ -32,6 +32,7 @@ class PresenceMonitor:
         self._detection_callbacks: list[DetectionsCallback] = []
         self._task: asyncio.Task | None = None
         self._last_unknown_encoding: np.ndarray | None = None
+        self._last_frame_seq: int | None = None
 
     def on_presence(self, callback: PresenceCallback) -> None:
         self._callbacks.append(callback)
@@ -65,8 +66,18 @@ class PresenceMonitor:
             try:
                 frame = self.camera.latest_frame()
                 if frame is None:
+                    # A local camera with no frame is starting up or has dropped out:
+                    # keep what we know. A remote one that has gone quiet shows nobody.
+                    if getattr(self.camera, "stale_means_empty", False) and self.tracker.tracked:
+                        await self._report([], 0, 0)
                     await asyncio.sleep(0.25)
                     continue
+                frame_seq = getattr(self.camera, "frame_seq", None)
+                if frame_seq is not None and frame_seq == self._last_frame_seq:
+                    # Same frame as last time (a remote camera sends about one a second).
+                    await asyncio.sleep(min(self.config.detection_interval_secs, 0.1))
+                    continue
+                self._last_frame_seq = frame_seq
                 results = await asyncio.to_thread(self.recognizer.recognize, frame)
                 detections = []
                 for name, location, encoding in results:
@@ -74,19 +85,22 @@ class PresenceMonitor:
                     if name == UNKNOWN:
                         self._last_unknown_encoding = encoding
                 height, width = frame.shape[:2]
-                for detections_callback in self._detection_callbacks:
-                    detections_callback(detections, width, height)
-                event = self.tracker.update(detections)
-                if event:
-                    logger.info(f"Presence: arrived={event.arrived} departed={event.departed}")
-                    for callback in self._callbacks:
-                        try:
-                            await callback(event)
-                        except Exception as exc:
-                            logger.exception(f"Presence callback failed: {exc}")
+                await self._report(detections, width, height)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 logger.exception(f"Presence loop error: {exc}")
                 await asyncio.sleep(1.0)
             await asyncio.sleep(self.config.detection_interval_secs)
+
+    async def _report(self, detections: list[tuple[str, FaceLocation]], width: int, height: int) -> None:
+        for detections_callback in self._detection_callbacks:
+            detections_callback(detections, width, height)
+        event = self.tracker.update(detections)
+        if event:
+            logger.info(f"Presence: arrived={event.arrived} departed={event.departed}")
+            for callback in self._callbacks:
+                try:
+                    await callback(event)
+                except Exception as exc:
+                    logger.exception(f"Presence callback failed: {exc}")

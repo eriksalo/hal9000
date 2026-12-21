@@ -160,7 +160,8 @@ class MemoryConfig:
 @dataclass(frozen=True)
 class VisionConfig:
     enabled: bool = True
-    camera_type: Literal["picamera2", "opencv"] = "picamera2"
+    # "remote": frames are posted to the device port by another board (the mini's camera).
+    camera_type: Literal["picamera2", "opencv", "remote"] = "picamera2"
     camera_index: int = 0
     width: int = 1280
     height: int = 720
@@ -176,6 +177,11 @@ class VisionConfig:
     greeting_cooldown_secs: float = 300.0
     detection_interval_secs: float = 0.2
     name_hold_secs: float = 120.0  # hold a recognized name under the eye for 2 min
+    # Remote camera only: a frame older than this is no evidence anyone is there, and
+    # the pace the camera is told to keep with the room empty / with someone in view.
+    remote_stale_secs: float = 5.0
+    remote_idle_interval_ms: int = 1000
+    remote_active_interval_ms: int = 300
 
 
 @dataclass(frozen=True)
@@ -244,15 +250,19 @@ def apply_headless(config: HALConfig) -> HALConfig:
     """Switch off everything that needs hardware attached to this host.
 
     Headless HAL runs in a container and talks to a remote device that owns the
-    microphone, speaker and screen. So: no camera or face recognition, no local-mic
-    wake listener, no Hailo, no ALSA mixer, no USB display link. Echo-mute goes too,
-    because the remote device cancels its own echo and muting would kill barge-in.
-    These win over whatever a copied Pi ``.env`` says.
+    microphone, speaker and screen. So: no local camera, no local-mic wake listener,
+    no Hailo, no ALSA mixer, no USB display link. Echo-mute goes too, because the
+    remote device cancels its own echo and muting would kill barge-in. These win
+    over whatever a copied Pi ``.env`` says.
+
+    Vision survives only with ``CAMERA_TYPE=remote``: a camera board that posts its
+    frames to the device port needs nothing attached to this host.
     """
+    remote_vision = config.vision.enabled and config.vision.camera_type == "remote"
     return replace(
         config,
         headless=True,
-        vision=replace(config.vision, enabled=False),
+        vision=replace(config.vision, enabled=remote_vision),
         wake=replace(config.wake, enabled=False),
         hailo=replace(config.hailo, enabled=False, vlm_enabled=False),
         audio=replace(
@@ -373,6 +383,9 @@ def load_config(dotenv_path: Path | None = None) -> HALConfig:
             greeting_cooldown_secs=_env_float("GREETING_COOLDOWN_SECS", 300.0),
             detection_interval_secs=_env_float("DETECTION_INTERVAL_SECS", 0.2),
             name_hold_secs=_env_float("NAME_HOLD_SECS", 120.0),
+            remote_stale_secs=_env_float("CAMERA_STALE_SECS", 5.0),
+            remote_idle_interval_ms=_env_int("CAMERA_IDLE_INTERVAL_MS", 1000),
+            remote_active_interval_ms=_env_int("CAMERA_ACTIVE_INTERVAL_MS", 300),
         ),
         hailo=HailoConfig(
             enabled=_env_bool("HAILO_ENABLED", False),

@@ -63,7 +63,7 @@ from hal.turn_activity import TurnActivity
 from hal.vision.faces import UNKNOWN
 
 if TYPE_CHECKING:  # type only: keeps OpenCV out of hosts without a camera
-    from hal.vision.camera import Camera
+    from hal.vision.camera import FrameSource
 
 # One calm check-in after a long silence, then HAL closes the conversation quietly.
 MAX_IDLE_NUDGES = 1
@@ -127,7 +127,7 @@ class SessionDeps:
     anthropic: anthropic.AsyncAnthropic
     http: aiohttp.ClientSession
     state: HALState
-    camera: Camera | None = None
+    camera: FrameSource | None = None
     identify_person: Callable[[str], Awaitable[bool]] | None = None
     volume: VolumeControl | None = None
 

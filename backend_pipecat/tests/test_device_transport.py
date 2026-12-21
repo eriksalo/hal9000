@@ -111,6 +111,10 @@ class FakeContext:
         self.sessions: list[FakeSession] = []
         self.started_with: list[tuple[str, str]] = []
         self._task: asyncio.Task | None = None
+        self.camera = None
+
+    def wake_person_name(self) -> str:
+        return self.config.default_person
 
     async def start_conversation(self, person_name: str, *, transport, opening: str = "presence") -> bool:
         if self.session is not None:

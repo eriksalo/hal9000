@@ -4,6 +4,8 @@
                                  approved device, a pairing code for an unknown one
     POST /xiaozhi/ota/activate   202 while a pairing waits for approval, 200 once approved
     GET  /xiaozhi/v1/            WebSocket; ``Authorization: Bearer <DEVICE_TOKEN>``
+    POST /camera/v1/frame        one JPEG from the device's camera board (same bearer
+                                 token); the reply says when to send the next
 
 A new device is approved by typing the code it shows into the LAN dashboard.
 
@@ -53,6 +55,8 @@ if TYPE_CHECKING:
 
 DEVICE_PATH = "/xiaozhi/v1/"
 OTA_PATH = "/xiaozhi/ota/"
+CAMERA_FRAME_PATH = "/camera/v1/frame"
+MAX_FRAME_BYTES = 512 * 1024  # an 800x600 JPEG is 30-80 kB
 HELLO_TIMEOUT_SECS = 10.0
 # The firmware treats the channel as dead after 120 s without a message from the
 # server, and Cloudflare drops a socket idle for 100 s. Stay well inside both.
@@ -64,7 +68,7 @@ CLOSE_TRY_AGAIN_LATER = 1013
 
 
 def create_device_app(ctx: "AppContext") -> web.Application:
-    app = web.Application()
+    app = web.Application(client_max_size=MAX_FRAME_BYTES)
     app["ctx"] = ctx
     app.add_routes(
         [
@@ -73,6 +77,7 @@ def create_device_app(ctx: "AppContext") -> web.Application:
             web.post(OTA_PATH, _ota),
             web.post(OTA_PATH.rstrip("/"), _ota),
             web.post(OTA_PATH + "activate", _ota_activate),
+            web.post(CAMERA_FRAME_PATH, _camera_frame),
         ]
     )
     return app
@@ -132,6 +137,25 @@ async def _ota_activate(request: web.Request) -> web.Response:
     return web.json_response({"message": "Waiting for approval on the HAL dashboard"}, status=202)
 
 
+async def _camera_frame(request: web.Request) -> web.Response:
+    """One frame from the camera board; the reply paces the next one."""
+    ctx: AppContext = request.app["ctx"]
+    if not token_ok(request.headers.get("Authorization"), ctx.config.server.device_token):
+        logger.warning(f"Camera frame from {request.remote} rejected: bad or missing token")
+        return web.json_response({"error": "unauthorized"}, status=401)
+    push = getattr(ctx.camera, "push_jpeg", None)
+    if push is None:
+        return web.json_response({"error": "remote camera is not enabled (CAMERA_TYPE=remote)"}, status=503)
+    data = await request.read()
+    if not data:
+        return web.json_response({"error": "empty body"}, status=400)
+    device_id = request.headers.get("Device-Id")
+    if not await asyncio.to_thread(push, data, device_id=device_id):
+        logger.warning(f"Camera frame from {device_id or request.remote} is not a JPEG ({len(data)} bytes)")
+        return web.json_response({"error": "not a decodable JPEG"}, status=400)
+    return web.json_response({"interval_ms": ctx.camera_interval_ms()})
+
+
 async def start_device_server(ctx: "AppContext", host: str, port: int) -> web.AppRunner:
     runner = web.AppRunner(create_device_app(ctx), access_log=None)
     await runner.setup()
@@ -174,7 +198,8 @@ async def _device_ws(request: web.Request) -> web.StreamResponse:
     link = DeviceLink(ws, hello, out_sample_rate=out_rate, device_id=device_id)
     await ws.send_str(json.dumps(server_hello(uuid.uuid4().hex, sample_rate=out_rate, frame_ms=link.frame_ms)))
 
-    person = config.default_person
+    # A face the camera recognises beats the configured default partner.
+    person = ctx.wake_person_name()
     if not await ctx.start_conversation(person, transport=DeviceTransport(link), opening="wake"):
         logger.info(f"Device {device_id}: HAL is busy; refusing")
         await ws.close(code=CLOSE_TRY_AGAIN_LATER, message=b"busy")

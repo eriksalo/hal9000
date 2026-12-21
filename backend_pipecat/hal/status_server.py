@@ -498,6 +498,7 @@ async def _status(request: web.Request) -> web.Response:
     payload["headless"] = ctx.config.headless
     payload["known_faces"] = ctx.recognizer.known_names() if ctx.recognizer else []
     payload["esp32"] = ctx.esp32_info()
+    payload["camera"] = ctx.camera_info()
     payload["services"] = ctx.service_profile_info()
     return web.json_response(payload)
 

@@ -22,7 +22,41 @@ except ImportError:
     PICAMERA2_AVAILABLE = False
 
 
-class Camera:
+class FrameSource:
+    """Anything that can hand over the latest BGR frame, plus JPEG encoders for it."""
+
+    def start(self) -> None:
+        raise NotImplementedError
+
+    def stop(self) -> None:
+        raise NotImplementedError
+
+    def latest_frame(self) -> np.ndarray | None:
+        """Most recent BGR frame, or None."""
+        raise NotImplementedError
+
+    def jpeg(self, *, size: int | None = None, quality: int = 80) -> bytes | None:
+        frame = self.latest_frame()
+        if frame is None:
+            return None
+        if size:
+            frame = _center_square(frame, size)
+        ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, quality])
+        return buf.tobytes() if ok else None
+
+    def jpeg_base64(self, *, max_width: int = 800, quality: int = 85) -> str | None:
+        frame = self.latest_frame()
+        if frame is None:
+            return None
+        height, width = frame.shape[:2]
+        if width > max_width:
+            scale = max_width / width
+            frame = cv2.resize(frame, (max_width, int(height * scale)))
+        ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, quality])
+        return base64.b64encode(buf.tobytes()).decode("ascii") if ok else None
+
+
+class Camera(FrameSource):
     def __init__(self, config: VisionConfig):
         self.config = config
         self._frame: np.ndarray | None = None
@@ -56,28 +90,6 @@ class Camera:
         """Most recent BGR frame, or None."""
         with self._lock:
             return None if self._frame is None else self._frame.copy()
-
-    # ---- encoders -----------------------------------------------------------
-
-    def jpeg(self, *, size: int | None = None, quality: int = 80) -> bytes | None:
-        frame = self.latest_frame()
-        if frame is None:
-            return None
-        if size:
-            frame = _center_square(frame, size)
-        ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, quality])
-        return buf.tobytes() if ok else None
-
-    def jpeg_base64(self, *, max_width: int = 800, quality: int = 85) -> str | None:
-        frame = self.latest_frame()
-        if frame is None:
-            return None
-        height, width = frame.shape[:2]
-        if width > max_width:
-            scale = max_width / width
-            frame = cv2.resize(frame, (max_width, int(height * scale)))
-        ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, quality])
-        return base64.b64encode(buf.tobytes()).decode("ascii") if ok else None
 
     # ---- capture loops ----------------------------------------------------------
 
