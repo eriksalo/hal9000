@@ -97,7 +97,7 @@ class Params:
     cam_head: float = 8.0  # camera head, square
     cam_head_fit: float = 0.3  # clearance per side in the pocket
     cam_skin: float = 0.8  # faceplate left in front of the lens
-    cam_aperture_dia: float = 4.0  # hole at the lens; flares to 5.6 at the front
+    cam_aperture_dia: float = 7.0  # straight hole; the camera's opening measures 6.3
     cam_boss_h: float = 3.0  # locating walls behind the panel back
     cam_boss_wall: float = 1.6
     cam_flex_w: float = 6.5  # slots in the boss for the flex, toward and away from the eye
@@ -330,10 +330,7 @@ def camera_cuts(p: Params, d: Dims) -> cq.Workplane:
     inner = p.cam_head / 2 + p.cam_head_fit
     outer = inner + p.cam_boss_wall
     boss_top = p.panel_t + p.cam_boss_h
-    # 45 degree flare, widest at the front, so the skin never shows in the picture
-    r_lens = p.cam_aperture_dia / 2
-    flare = cq.Solid.makeCone(r_lens + p.cam_skin, r_lens, p.cam_skin, pnt=cq.Vector(0, d.cam_y, 0))
-    aperture = cq.Workplane(obj=flare)
+    aperture = cyl(p.cam_aperture_dia, 0, d.cam_y, 0, p.cam_skin)
     cuts = aperture.union(box(-inner, inner, d.cam_y - inner, d.cam_y + inner, p.cam_skin, boss_top))
     cuts = cuts.union(box(-p.cam_flex_w / 2, p.cam_flex_w / 2, d.cam_y - outer, d.cam_y + outer, p.panel_t, boss_top))
     top = cam_post_top(p)
