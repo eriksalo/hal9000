@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+from datetime import datetime
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
@@ -75,3 +76,10 @@ def test_no_text_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_refusal_is_reported_without_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     client = FakeClient([reply("refusal")])
     assert run_search(client, monkeypatch) == "I was unable to research that."
+
+
+def test_search_model_is_told_the_date(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert search_module.search_system(datetime(2026, 12, 21)).endswith("Today is Monday, December 21, 2026.")
+    client = FakeClient([reply("end_turn", block("text", "Cold."))])
+    run_search(client, monkeypatch)
+    assert f"{datetime.now().year}" in client.calls[0]["system"]

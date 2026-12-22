@@ -8,6 +8,7 @@ search results. Falls back to DuckDuckGo snippets if the API call fails.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 
 import anthropic
 from loguru import logger
@@ -28,6 +29,11 @@ def _web_search_tool(model: str) -> dict:
 # 600 was spent before the answer was written, so every search came back empty.
 SEARCH_MAX_TOKENS = 3000
 MAX_CONTINUATIONS = 2
+
+
+def search_system(now: datetime) -> str:
+    # The model does not know the date; without it "today" and "this week" are guesses.
+    return f"{SEARCH_SYSTEM} Today is {now:%A, %B} {now.day}, {now.year}."
 
 
 def _answer_text(content: list) -> str:
@@ -57,7 +63,7 @@ class WebSearcher:
             response = await self._client.messages.create(
                 model=self._model,
                 max_tokens=SEARCH_MAX_TOKENS,
-                system=SEARCH_SYSTEM,
+                system=search_system(datetime.now()),
                 messages=messages,
                 tools=[_web_search_tool(self._model)],
             )
