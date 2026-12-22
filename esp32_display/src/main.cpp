@@ -275,6 +275,10 @@ static float lvl_voice = 0.0f, lvl_mic = 0.0f, speak_w = 0.0f;
 // ---- Over-the-air update -----------------------------------------------------
 #define OTA_HOSTNAME "hal-display"
 static bool ota_started = false;
+// The setup hotspot's window ran out with no network: the eye runs on the USB
+// link alone and keeps trying the known networks in the background.
+static bool wifi_offline = false;
+#define WIFI_OFFLINE_RETRY_MS 60000UL
 static volatile bool ota_in_progress = false;   // network task does nothing but the upload
 // The eye render eats most of a core; it is paused while flashing and during WiFi setup.
 static volatile bool render_paused = false;
@@ -405,9 +409,12 @@ void setup()
     if (force_setup || !wifi_connect_known()) {
         Serial.println("No known WiFi in reach; starting phone setup");
         render_paused = true;            // leave the CPU to the setup page
-        wifi_setup_run();                // blocks until we are online
+        wifi_offline = !wifi_setup_run();   // blocks until online, or the hotspot's 15 minutes are up
         render_paused = false;
     }
+    if (wifi_offline) {
+        Serial.println("No WiFi after the setup window; running on the USB link alone");
+    } else {
     WiFi.setAutoReconnect(true);
     Serial.print("WiFi connected! IP: ");
     Serial.println(WiFi.localIP());
@@ -465,8 +472,9 @@ void setup()
     ws.setReconnectInterval(2000);
     ws.enableHeartbeat(15000, 3000, 2);
     ws_started = true;
+    }   // !wifi_offline
 
-    show_status("HAL 9000 Online");
+    show_status(wifi_offline ? "No WiFi" : "HAL 9000 Online");
 
     // All network work runs on core 0. The eye render (LVGL task, core 1, higher
     // priority than loop()) leaves loop() only a few percent of its core, which
@@ -502,7 +510,17 @@ static void net_task(void *arg)
 
         // Off WiFi for minutes (router gone, password changed): restart into the
         // boot flow, which retries and then offers phone setup.
-        if (WiFi.status() == WL_CONNECTED) {
+        if (wifi_offline) {
+            // A known network is back: restart into the normal online boot.
+            if (WiFi.status() == WL_CONNECTED) {
+                Serial.println("WiFi is back; restarting online");
+                delay(100);
+                ESP.restart();
+            } else if (now - wifi_lost_at > WIFI_OFFLINE_RETRY_MS) {
+                wifi_lost_at = now;
+                wifi_begin_next_known();
+            }
+        } else if (WiFi.status() == WL_CONNECTED) {
             wifi_lost_at = 0;
         } else if (wifi_lost_at == 0) {
             wifi_lost_at = now ? now : 1;

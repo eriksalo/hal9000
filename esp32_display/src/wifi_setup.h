@@ -28,9 +28,18 @@
 bool wifi_connect_known(uint32_t timeout_ms_each = 12000);
 
 // Open the hotspot, show the QR code screen, and block until the display is on
-// WiFi - either through the setup page or because a known network came back.
-// Draws on the LVGL screen (takes the LVGL lock itself); the caller should have
-// paused anything expensive that renders underneath.
-void wifi_setup_run(void);
+// WiFi - either through the setup page or because a known network came back -
+// or until the hotspot has been up, unused, for WIFI_SETUP_WINDOW_MS. Returns
+// true when online; false when the window ran out (hotspot closed, station mode,
+// not connected). Draws on the LVGL screen (takes the LVGL lock itself); the
+// caller should have paused anything expensive that renders underneath.
+bool wifi_setup_run(void);
+
+// The open hotspot does not stay up for ever.
+#define WIFI_SETUP_WINDOW_MS (15UL * 60UL * 1000UL)
+
+// After the window ran out: start (do not wait for) another attempt at the next
+// known network. Poll WiFi.status() for the result.
+void wifi_begin_next_known(void);
 
 #endif // WIFI_SETUP_H

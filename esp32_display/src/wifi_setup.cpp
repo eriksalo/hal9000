@@ -105,6 +105,25 @@ bool wifi_connect_known(uint32_t timeout_ms_each)
     return connect_known(timeout_ms_each, false);
 }
 
+void wifi_begin_next_known(void)
+{
+    static uint8_t turn = 0;
+    String ssids[2], passwords[2];
+    int count = 0;
+    if (load_credentials(ssids[0], passwords[0])) count = 1;
+#ifdef WIFI_SSID
+    if (strlen(WIFI_SSID) > 0 && (count == 0 || ssids[0] != WIFI_SSID)) {
+        ssids[count] = WIFI_SSID;
+        passwords[count] = WIFI_PASSWORD;
+        count++;
+    }
+#endif
+    if (count == 0) return;
+    int pick = turn++ % count;
+    WiFi.disconnect(false);
+    WiFi.begin(ssids[pick].c_str(), passwords[pick].length() > 0 ? passwords[pick].c_str() : NULL);
+}
+
 // ---- setup page ----------------------------------------------------------------
 
 static String html_escape(const String &text)
@@ -376,7 +395,7 @@ static bool tell_brain(const String &ssid, const String &password)
 
 // ---- the setup loop ------------------------------------------------------------
 
-void wifi_setup_run(void)
+bool wifi_setup_run(void)
 {
     WiFi.persistent(false);
     WiFi.mode(WIFI_STA);
@@ -404,6 +423,8 @@ void wifi_setup_run(void)
     int stations = 0;
     uint32_t last_known_try = millis();
     uint32_t last_brain_check = millis();
+    uint32_t window_start = millis();
+    bool online = true;
     while (true) {
         serve_for(200);
 
@@ -421,8 +442,16 @@ void wifi_setup_run(void)
             if (brain != s_brain_target) show_target(brain);
         }
 
+        // Nobody came: close the open hotspot and let the eye run on its USB link.
+        if (stations == 0 && !s_have_request && millis() - window_start > WIFI_SETUP_WINDOW_MS) {
+            Serial.println("WiFi setup: nobody used the hotspot; closing it");
+            online = false;
+            break;
+        }
+
         if (s_have_request) {
             s_have_request = false;
+            window_start = millis();     // someone is here: a fresh window
             serve_for(1500);         // let the "Trying..." page reach the phone
             set_hint("Joining " + s_wanted_ssid + "...");
             if (join(s_wanted_ssid, s_wanted_password, JOIN_TIMEOUT_MS, true)) {
@@ -456,7 +485,8 @@ void wifi_setup_run(void)
         }
     }
 
-    Serial.printf("WiFi setup: connected to %s\n", WiFi.SSID().c_str());
+    if (online) Serial.printf("WiFi setup: connected to %s\n", WiFi.SSID().c_str());
     stop_hotspot();
     hide_setup_screen();
+    return online;
 }

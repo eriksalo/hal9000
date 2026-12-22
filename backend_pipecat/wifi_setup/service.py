@@ -5,6 +5,11 @@
        │                                   │  └──── failed ───────────┤ details to the eye
        └──(known network back, checked ────┘                          │
            every `retry_interval` s while nobody is on the hotspot) ◀─┘
+
+The hotspot is open, so it does not stay up for ever: `hotspot_window` seconds after
+it opened, with nobody on it, it closes. HAL then runs offline and NetworkManager
+keeps looking for the networks it knows; the hotspot opens again after a reboot, or
+the next time a working network is lost.
 """
 
 from __future__ import annotations
@@ -32,6 +37,7 @@ class Settings:
     grace: float = 60.0             # offline this long before the hotspot opens
     poll: float = 10.0              # how often the network is checked while online
     retry_interval: float = 180.0   # idle hotspot: look for a known network this often
+    hotspot_window: float = 900.0   # an unused hotspot closes after this long
     join_wait: int = 45             # seconds NetworkManager gets to join a network
     port: int = 8088                # the page; port 80 on the hotspot is redirected here
     reply_delay: float = 2.0        # let the "joining" page reach the phone before the hotspot drops
@@ -76,6 +82,7 @@ class SetupService:
         self._sleep = sleep
         self._eye_post = eye_post
         self._offline_since: float | None = None
+        self._window_spent = False   # the hotspot had its 15 minutes; not again until HAL has been online
         self.stopping = False
 
     # ---- watching ------------------------------------------------------------------
@@ -93,7 +100,10 @@ class SetupService:
     def tick(self) -> None:
         if self.nm.is_online():
             self._offline_since = None
+            self._window_spent = False
             return
+        if self._window_spent:
+            return                   # NetworkManager keeps trying the known networks by itself
         now = self._clock()
         if self._offline_since is None:
             self._offline_since = now
@@ -105,7 +115,7 @@ class SetupService:
     # ---- the hotspot ---------------------------------------------------------------
 
     def ap_session(self) -> None:
-        """Runs until HAL is on a network again (or the service is stopping)."""
+        """Runs until HAL is on a network again, the hotspot's window runs out, or the service is stopping."""
         self.portal.notice = ""
         self.portal.networks = self.nm.scan()
         if not self._open_hotspot():
@@ -113,6 +123,7 @@ class SetupService:
             return
         try:
             idle_since = self._clock()
+            closes_at = idle_since + self.settings.hotspot_window
             while not self.stopping:
                 request = self.portal.wait_request(timeout=5.0)
                 if request is not None:
@@ -125,10 +136,16 @@ class SetupService:
                     if not self._open_hotspot():
                         return
                     idle_since = self._clock()
+                    closes_at = idle_since + self.settings.hotspot_window   # someone is here: a fresh window
                     continue
                 if self.nm.station_count() > 0:
                     idle_since = self._clock()
                     continue
+                if self._clock() >= closes_at:
+                    log.info("nobody used the hotspot in %.0f min; closing it. It opens again after a reboot",
+                             self.settings.hotspot_window / 60)
+                    self._window_spent = True
+                    return
                 idle_since = max(idle_since, self.portal.last_activity)
                 if self._clock() - idle_since >= self.settings.retry_interval:
                     self._close_hotspot()
@@ -207,6 +224,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--grace", type=float, default=defaults.grace, help="seconds offline before the hotspot opens")
     parser.add_argument("--retry-interval", type=float, default=defaults.retry_interval,
                         help="seconds an unused hotspot waits before looking for a known network")
+    parser.add_argument("--hotspot-window", type=float, default=defaults.hotspot_window,
+                        help="seconds an unused hotspot stays up before it closes")
     parser.add_argument("--port", type=int, default=defaults.port)
     parser.add_argument("--verbose", action="store_true")
     return parser
@@ -216,7 +235,8 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    settings = Settings(grace=args.grace, retry_interval=args.retry_interval, port=args.port, force_ap=args.force_ap)
+    settings = Settings(grace=args.grace, retry_interval=args.retry_interval,
+                        hotspot_window=args.hotspot_window, port=args.port, force_ap=args.force_ap)
     service = SetupService(NetworkManager(interface=args.interface, dry_run=args.dry_run), Portal(settings.port), settings)
 
     def stop(_signum: int, _frame: object) -> None:

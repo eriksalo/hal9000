@@ -139,6 +139,11 @@ The brain's service only needs NetworkManager: no venv, no internet, no `hal.ser
 connections are saved with DNS pinned to 1.1.1.1 / 8.8.8.8. While its hotspot is unused it checks
 every three minutes whether a network it already knows has come back, and rejoins it.
 
+Each hotspot stays up for **15 minutes**. If nobody has joined it by then it closes (a phone that
+is connected, or a form just submitted, keeps it open), and HAL carries on without a network: the
+brain offline, the eye on its USB link to the Pi. Both keep trying the networks they already know.
+To get the hotspots back, power HAL off and on.
+
 ```bash
 sudo cp systemd/hal-wifi-setup.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now hal-wifi-setup

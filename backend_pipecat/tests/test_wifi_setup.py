@@ -400,3 +400,43 @@ def test_hotspot_stays_up_while_a_phone_is_connected() -> None:
     portal = FakePortal(clock, [None] * 100 + [JoinRequest("SALO", "pw")])
     make_service(nm, portal, clock).ap_session()
     assert nm.log.count("ap up") == 1, "500 s with a phone on the hotspot: no known-network retry"
+
+
+def test_unused_hotspot_closes_after_15_minutes_and_stays_closed() -> None:
+    clock = Clock()
+    nm = FakeNM(visible=[], passwords={})
+    portal = FakePortal(clock)
+    service = make_service(nm, portal, clock)
+    started = clock.now
+    service.ap_session()
+    assert 900 <= clock.now - started < 915
+    assert nm.active is None and not portal.running and nm.redirect is None
+    opened = nm.log.count("ap up")
+    for _ in range(60):              # ten more minutes offline: the hotspot does not come back
+        service.tick()
+        clock.sleep(10)
+    assert nm.log.count("ap up") == opened
+
+
+def test_hotspot_is_offered_again_once_hal_has_been_online() -> None:
+    clock = Clock()
+    nm = FakeNM(visible=[], passwords={"SALO": "pw"}, profiles=[Profile("SALO", "SALO", 0)])
+    service = make_service(nm, FakePortal(clock), clock)
+    service.ap_session()             # window runs out
+    nm.active = "SALO"               # the router came back and NetworkManager rejoined
+    service.tick()
+    nm.active = None                 # ...and was lost again later
+    opened = nm.log.count("ap up")
+    for _ in range(8):
+        service.tick()
+        clock.sleep(10)
+    assert nm.log.count("ap up") > opened
+
+
+def test_hotspot_outlives_its_window_while_a_phone_is_connected() -> None:
+    clock = Clock()
+    nm = FakeNM(visible=["Venue"], passwords={"Venue": "longenough"})
+    nm.stations = 1
+    portal = FakePortal(clock, [None] * 250 + [JoinRequest("Venue", "longenough")])   # 1250 s in
+    make_service(nm, portal, clock).ap_session()
+    assert nm.active == "Venue"
