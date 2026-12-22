@@ -134,14 +134,16 @@ class Params:
     usb_side: int = -1  # -1 = right-hand side seen from the front, +1 = left
 
     # Stand: low tray the case bottom drops into, with a fin behind it.
-    stand_lean: float = 5.0  # degrees the case leans back
+    stand_lean: float = 15.0  # degrees the case leans back
+    stand_recess: float = 2.0  # how deep the case sits in the pocket
+    stand_fin_t: float = 4.0
+    stand_fin_gap: float = 48.0  # open middle between the two fins, for the backplate vents
     stand_fit: float = 0.3
     stand_floor: float = 2.5
     stand_cheek: float = 3.0
-    stand_lip_h: float = 8.0  # front lip and side cheeks, above the table
-    stand_fin_h: float = 24.0
-    stand_front: float = 18.0  # reach in front of the case
-    stand_back: float = 57.0  # reach behind the case front
+    stand_fin_h: float = 36.0  # fin top, up the back of the case
+    stand_front: float = 20.0  # reach in front of the case
+    stand_back: float = 72.0  # reach behind the case front
 
 
 @dataclass(frozen=True)
@@ -441,29 +443,39 @@ def back_vents(p: Params, d: Dims) -> cq.Workplane:
     return cq.Workplane("XY").pushPoints(centres).slot2D(p.vent_len, p.vent_w).extrude(p.back_t)
 
 
+def stand_point(p: Params, u: float, v: float) -> tuple[float, float]:
+    """Case frame (u back from the case front, v up the case) to the stand's (y, z)."""
+    lean = math.radians(p.stand_lean)
+    return (u * math.cos(lean) + v * math.sin(lean), stand_seat_z(p) - u * math.sin(lean) + v * math.cos(lean))
+
+
 def build_stand(p: Params, d: Dims) -> cq.Workplane:
     """Table stand. Frame: X across, Y front(-) to back(+), Z up from the table.
 
-    The case (with backplate) drops into a tilted pocket and leans on the fin.
-    Cheeks stay below the side cable slot.
+    The case (with backplate) sits `stand_recess` deep in a tilted pocket and leans
+    on two fins behind it. The fins leave the middle open for the backplate vents,
+    and the rim stays below the side cable slot.
     """
     case_t = p.depth + p.back_t
-    lean = math.radians(p.stand_lean)
+    u_back = case_t + p.stand_fit
     half_w = d.width / 2 + p.stand_fit + p.stand_cheek
+    rim_back = stand_point(p, u_back, p.stand_recess)
     profile = [
         (-p.stand_front, 0.0),
         (-p.stand_front, p.stand_floor),
-        (-3.5, p.stand_lip_h),
-        (case_t + 0.4, p.stand_lip_h),
-        (case_t + 0.4, p.stand_fin_h),
-        (case_t + 6.0, p.stand_fin_h),
+        stand_point(p, -p.stand_fit - p.stand_cheek, p.stand_recess),
+        rim_back,
+        stand_point(p, u_back, p.stand_fin_h),
+        stand_point(p, u_back + p.stand_fin_t, p.stand_fin_h),
         (p.stand_back, p.stand_floor),
         (p.stand_back, 0.0),
     ]
     body = cq.Workplane("YZ").polyline(profile).close().extrude(half_w, both=True).edges("|Z").fillet(4.0)
-    pocket = box(-d.width / 2 - p.stand_fit, d.width / 2 + p.stand_fit, -p.stand_fit, case_t + p.stand_fit, 0, 80.0)
+    pocket = box(-d.width / 2 - p.stand_fit, d.width / 2 + p.stand_fit, -p.stand_fit, u_back, 0, 300.0)
     pocket = pocket.rotate((0, 0, 0), (1, 0, 0), -p.stand_lean).translate((0, 0, stand_seat_z(p)))
-    return body.cut(pocket)
+    half_gap = p.stand_fin_gap / 2
+    vent_gap = box(-half_gap, half_gap, rim_back[0], p.stand_back + 1.0, p.stand_floor, 300.0)
+    return body.cut(pocket).cut(vent_gap)
 
 
 def stand_seat_z(p: Params) -> float:
