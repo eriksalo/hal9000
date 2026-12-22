@@ -233,7 +233,9 @@ class NetworkManager:
 
     def add_wifi(self, ssid: str, password: str) -> str | None:
         """Save a profile for a venue network (DNS pinned, autoconnect). Returns its name."""
-        taken = {profile.name for profile in self.wifi_profiles()}
+        # Every saved connection counts, including ones wifi_profiles() leaves out.
+        listing = self._read(["nmcli", "-t", "-f", "NAME", "connection", "show"])
+        taken = {split_terse(line)[0] for line in listing.stdout.splitlines()}
         name = ssid
         suffix = 2
         while name in taken or name in (AP_PROFILE, HANDOFF_PROFILE):

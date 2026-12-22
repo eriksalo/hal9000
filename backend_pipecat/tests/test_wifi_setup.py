@@ -85,8 +85,7 @@ def test_wifi_profiles_skip_hotspots_and_sort_by_priority() -> None:
 
 def test_add_wifi_pins_dns_and_avoids_existing_names() -> None:
     runner = FakeRunner({
-        "NAME,TYPE": CommandResult(0, "SALO:802-11-wireless\n"),
-        "show id SALO": CommandResult(0, "SALO\ninfrastructure\n0\nyes\n"),
+        "-f NAME connection show": CommandResult(0, "SALO\nlo\n"),   # whatever its type or autoconnect
     })
     name = NetworkManager(runner).add_wifi("SALO", "correct horse")
     assert name == "SALO 2"
