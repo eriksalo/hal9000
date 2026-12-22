@@ -1,6 +1,6 @@
-"""Parametric mini HAL 9000 case: shell, faceplate, grill, eye clamp, camera clip, bezel, backplate, stand.
+"""Parametric mini HAL 9000 case: shell, faceplate, grill, display holder, camera clip, backplate, stand.
 
-Panels, clamp, bezel and backplate are modelled in print orientation: visible face
+Panels, holder and backplate are modelled in print orientation: visible face
 on the bed (z=0), +z toward the back of the case. The shell shares that frame but
 prints flipped, back edge on the bed. X is across the width, Y runs up the length
 (grill at the bottom, y=0).
@@ -44,8 +44,8 @@ CONNECTOR_CUTS = ((15.3, 20.8, -11.3, -2.3), (15.3, 20.8, 2.0, 11.0))
 USB_NOTCH = (-7.5, 7.5, -40.0, -13.0)
 MIC_XY: tuple[tuple[float, float], ...] = ((10.96, -17.5), (-11.74, -17.35))
 
-# 2" clear dome: 50 mm hemisphere on a 54 x 1.5 mm flange.
-DOME_FLANGE_DIA = 54.0
+# 2" clear dome: 50 mm hemisphere on a 56 x 1.5 mm flange.
+DOME_FLANGE_DIA = 56.0
 DOME_FLANGE_T = 1.5
 DOME_DIA = 50.0
 
@@ -67,18 +67,20 @@ class Params:
     tab_bump_z: float = 6.0  # bump centre above the panel back
 
     eye_pos: float = 0.40  # eye centre, fraction of faceplate length from the grill end
-    bezel_od: float = 62.0
-    bezel_t: float = 3.0
-    bezel_recess: float = 0.6
-    eye_lip_t: float = 1.0
-    dome_hole_dia: float = 51.0
-    flange_pocket_dia: float = 54.6
+    eye_keepout: float = 31.0  # radius around the eye kept clear on the faceplate front
+    dome_hole_dia: float = 50.0  # through the faceplate; the dome pokes through from behind
+    flange_pocket_dia: float = 56.4  # inside of the ring that locates the dome flange
+    ring_wall: float = 1.6  # ring on the faceplate back, as tall as the flange is thick
+    display_bore: float = 50.0  # holder bore for the 49 mm display glass
+    holder_od: float = 55.6  # rim lands on the dome flange, inside the ring
+    holder_preload: float = 0.2  # rim reaches the flange this much before the glass does
+    holder_ear_w: float = 9.0
+    holder_usb_z: float = 4.0  # USB plug notch starts this far behind the glass front
     post_radius: float = 31.0
     post_dia: float = 6.0
     pilot_dia: float = 1.7  # M2 self-tapping into plastic
     m2_clear: float = 2.4
-    clamp_t: float = 2.0
-    clamp_radius: float = 34.5
+    clamp_t: float = 2.0  # holder floor
 
     label_full_w: float = 93.0  # sticker on the full-size model; scaled with the case
     label_full_h: float = 18.0
@@ -90,13 +92,13 @@ class Params:
 
     # Speaker: body sits against the grill back, side tabs bolt to posts.
     mic_port_dia: float = 2.0
-    mic_port_radius: float = 34.0  # from the eye centre; bezel recess edge is at 31.2
+    mic_port_radius: float = 34.0  # from the eye centre; the ring on the back ends at 29.8
     # Camera: Seeed XIAO ESP32S3 Sense behind the faceplate, lens looking through a
     # small hole between the eye and the label. The camera head sits in a pocket
     # with the rest of the stack (expansion board, XIAO) behind it, held by a strap
     # on two posts. Stack and head sizes are from the vendor's figures, not from a
     # measured part: check them with calipers before printing.
-    cam_pos: float = 0.5  # lens centre, fraction of the way from the bezel edge to the label
+    cam_pos: float = 0.5  # lens centre, fraction of the way from the eye keep-out to the label
     cam_head: float = 8.0  # camera head, square
     cam_head_fit: float = 0.3  # clearance per side in the pocket
     cam_skin: float = 0.8  # faceplate left in front of the lens
@@ -160,7 +162,7 @@ class Dims:
     face_y1: float
     groove_z: float
     glass_z: float  # display glass front, behind the faceplate front
-    clamp_z: float  # clamp seat (standoff ends), behind the faceplate front
+    clamp_z: float  # holder floor (standoff ends), behind the faceplate front
     eye_y: float  # eye centre in faceplate coordinates
     cam_y: float  # camera lens centre in faceplate coordinates
 
@@ -172,10 +174,10 @@ def derive(p: Params) -> Dims:
     grill_vis = vis_total * FULL_GRILL_OPENING / (FULL_GRILL_OPENING + FULL_FACE_OPENING)
     face_y0 = 2 * p.trim + grill_vis
     face_y1 = length - p.trim
-    glass_z = p.bezel_recess + p.eye_lip_t + DOME_FLANGE_T
+    glass_z = p.panel_t + DOME_FLANGE_T  # dome flange sits on the faceplate back
     face_len = face_y1 - face_y0 - 2 * p.fit
     eye_y = face_len * p.eye_pos
-    bezel_top = eye_y + p.bezel_od / 2
+    keepout_top = eye_y + p.eye_keepout
     label_bottom = face_len - label_margin(p, width - 2 * p.trim) - p.label_full_h * p.scale
     return Dims(
         width=width,
@@ -190,10 +192,15 @@ def derive(p: Params) -> Dims:
         face_y1=face_y1,
         groove_z=p.recess + p.panel_t + p.tab_bump_z,
         glass_z=glass_z,
-        clamp_z=glass_z + STANDOFF_END_Z,
+        clamp_z=glass_z + holder_height(p),
         eye_y=eye_y,
-        cam_y=bezel_top + (label_bottom - bezel_top) * p.cam_pos,
+        cam_y=keepout_top + (label_bottom - keepout_top) * p.cam_pos,
     )
+
+
+def holder_height(p: Params) -> float:
+    """Holder rim (on the dome flange) to its floor (on the board's standoff ends)."""
+    return STANDOFF_END_Z + p.holder_preload
 
 
 def label_margin(p: Params, panel_w: float) -> float:
@@ -305,7 +312,7 @@ def post_positions(p: Params) -> list[tuple[float, float]]:
 
 
 def mic_ports(p: Params) -> list[tuple[float, float]]:
-    """Sound holes just outside the bezel, on the ray from the eye centre through each mic.
+    """Sound holes just outside the eye mount, on the ray from the eye centre through each mic.
 
     The mics sit under the glass, so the holes feed the cavity behind the faceplate.
     """
@@ -362,14 +369,13 @@ def build_faceplate(p: Params, d: Dims) -> cq.Workplane:
     length = d.face_y1 - d.face_y0 - 2 * p.fit
     ey = d.eye_y
     plate = panel_blank(p, d, length, [15.0, length * 0.72, length - 20.0])
-    collar_top = d.glass_z + 1.5  # stays clear of the board frame behind the glass
-    plate = plate.union(cyl(p.flange_pocket_dia + 4.0, 0, ey, p.panel_t, collar_top))
-    post_top = d.clamp_z - 0.1
+    ring_top = p.panel_t + DOME_FLANGE_T
+    plate = plate.union(cyl(p.flange_pocket_dia + 2 * p.ring_wall, 0, ey, p.panel_t, ring_top))
+    post_top = d.clamp_z - 0.3  # the holder's rim meets the flange before its ears meet the posts
     for px, py in post_positions(p):
         plate = plate.union(cyl(p.post_dia, px, ey + py, p.panel_t, post_top))
-    plate = plate.cut(cyl(p.bezel_od + 0.4, 0, ey, 0, p.bezel_recess))
-    plate = plate.cut(cyl(p.dome_hole_dia, 0, ey, 0, collar_top))
-    plate = plate.cut(cyl(p.flange_pocket_dia, 0, ey, p.bezel_recess + p.eye_lip_t, collar_top))
+    plate = plate.cut(cyl(p.dome_hole_dia, 0, ey, 0, p.panel_t))
+    plate = plate.cut(cyl(p.flange_pocket_dia, 0, ey, p.panel_t, ring_top))
     for px, py in post_positions(p):
         plate = plate.cut(cyl(p.pilot_dia, px, ey + py, post_top - 8.0, post_top))
     for mx, my in mic_ports(p):
@@ -411,17 +417,30 @@ def build_grill(p: Params, d: Dims) -> cq.Workplane:
     return grill.cut(holes)
 
 
-def build_clamp(p: Params) -> cq.Workplane:
-    """Back plate: screws to the board's three M2 standoffs and to the faceplate posts."""
-    t = p.clamp_t
-    clamp = cyl(2 * p.clamp_radius, 0, 0, 0, t)
-    for x0, x1, y0, y1 in (HEADER_CUT, *CONNECTOR_CUTS, USB_NOTCH):
-        clamp = clamp.cut(box(x0, x1, y0, y1, 0, t))
+def build_holder(p: Params) -> cq.Workplane:
+    """Cylinder around the display. Frame: z=0 at the rim (on the dome flange), +z rearward.
+
+    The display drops into the bore and screws to the floor by its three M2
+    standoffs; three ears screw to the faceplate posts. Prints flipped, floor down.
+    """
+    height = holder_height(p)
+    back = height + p.clamp_t
+    ear_reach = p.post_radius + p.holder_ear_w / 2
+    holder = cyl(p.holder_od, 0, 0, 0, back)
+    for px, py in post_positions(p):
+        ear = box(-p.holder_ear_w / 2, p.holder_ear_w / 2, 0, ear_reach, height, back)
+        ear = ear.rotate((0, 0, 0), (0, 0, 1), math.degrees(math.atan2(-px, py)))
+        holder = holder.union(ear.intersect(cyl(2 * ear_reach, 0, 0, height, back)))
+    holder = holder.cut(cyl(p.display_bore, 0, 0, 0, height))
+    for x0, x1, y0, y1 in (HEADER_CUT, *CONNECTOR_CUTS):
+        holder = holder.cut(box(x0, x1, y0, y1, height, back))
+    usb_x0, usb_x1, usb_y0, usb_y1 = USB_NOTCH
+    holder = holder.cut(box(usb_x0, usb_x1, usb_y0, usb_y1, p.holder_usb_z + p.holder_preload, back))
     for x, y in (*STANDOFFS_XY, *post_positions(p)):
-        clamp = clamp.cut(cyl(p.m2_clear, x, y, 0, t))
+        holder = holder.cut(cyl(p.m2_clear, x, y, height, back))
     for x, y in MIC_XY:
-        clamp = clamp.cut(cyl(3.0, x, y, 0, t))
-    return clamp
+        holder = holder.cut(cyl(3.0, x, y, height, back))
+    return holder
 
 
 def build_backplate(p: Params, d: Dims) -> cq.Workplane:
@@ -484,12 +503,6 @@ def stand_seat_z(p: Params) -> float:
     return p.stand_floor + (p.depth + p.back_t + p.stand_fit) * math.sin(math.radians(p.stand_lean))
 
 
-def build_bezel(p: Params) -> cq.Workplane:
-    total = p.bezel_t + p.bezel_recess
-    ring = cyl(p.bezel_od, 0, 0, 0, total).cut(cyl(p.dome_hole_dia, 0, 0, 0, total))
-    return ring.faces("<Z").edges("%CIRCLE").edges(cq.selectors.RadiusNthSelector(1)).chamfer(1.0)
-
-
 def build_assembly(p: Params, d: Dims, parts: dict[str, cq.Workplane]) -> dict[str, cq.Workplane]:
     """Parts placed in shell coordinates (front at z=0) for preview renders."""
     face_origin = (0, d.face_y0 + p.fit, p.recess)
@@ -499,9 +512,8 @@ def build_assembly(p: Params, d: Dims, parts: dict[str, cq.Workplane]) -> dict[s
         "shell": parts["shell"],
         "faceplate": parts["faceplate"].translate(face_origin),
         "grill": parts["grill"].translate((0, d.grill_y0 + p.fit, p.recess)),
-        "clamp": parts["clamp"].translate((eye[0], eye[1], p.recess + d.clamp_z)),
+        "holder": parts["holder"].translate((eye[0], eye[1], p.recess + d.glass_z)),
         "camclip": parts["camclip"].translate((0, face_origin[1] + d.cam_y, p.recess + cam_post_top(p))),
-        "bezel": parts["bezel"].translate((eye[0], eye[1], p.recess - p.bezel_t)),
         "backplate": parts["backplate"].rotate((0, 0, 0), (0, 1, 0), 180).translate((0, 0, p.depth + p.back_t)),
     }
 
@@ -513,9 +525,9 @@ def report(p: Params, d: Dims) -> None:
     log.info(f"label      {label_w:.1f} x {p.label_full_h * p.scale:.1f} {'recess' if p.label_depth > 0 else 'area (no recess)'}, {(d.panel_w - 2 * p.fit - label_w) / 2:.2f} from top and sides")
     log.info(f"grill      {d.panel_w - 2 * p.fit:.1f} x {d.grill_y1 - d.grill_y0 - 2 * p.fit:.1f}, sunk {p.recess:.1f}")
     stack = p.recess + d.clamp_z + p.clamp_t
-    log.info(f"eye stack  clamp back {stack:.1f} mm behind shell front (depth {p.depth:.1f})")
+    log.info(f"eye stack  holder back {stack:.1f} mm behind shell front (depth {p.depth:.1f})")
     if stack + 1.6 > p.depth:
-        log.warning("clamp screw heads will stand proud of the shell back; increase --depth")
+        log.warning("holder screw heads will stand proud of the shell back; increase --depth")
     cam_back = p.recess + cam_post_top(p) + p.cam_clip_t + p.cam_screw_head
     log.info(f"camera     lens {d.cam_y:.1f} up the faceplate ({d.cam_y - d.eye_y:.1f} above the eye), screw heads {cam_back:.1f} mm behind shell front")
     if cam_back > p.depth:
@@ -554,13 +566,12 @@ def export(parts: dict[str, cq.Workplane], out_dir: Path) -> None:
 PLATE_PITCH = 256.0 * 1.2  # Bambu Studio's spacing between plate origins
 
 # name -> (plate, bed x, bed y of the part centre, rotation about Z). Plate 0 is the
-# silver print plus the hidden clamp parts, plate 1 the black panels. x < 18 at the
+# silver print plus the hidden holder parts, plate 1 the black panels. x < 18 at the
 # front is the P1S purge exclusion zone.
 BED_LAYOUT: dict[str, tuple[int, float, float, float]] = {
     "shell": (0, 66.0, 128.0, 0.0),
     "stand": (0, 160.0, 60.0, 0.0),
-    "bezel": (0, 150.0, 140.0, 0.0),
-    "clamp": (0, 150.0, 210.0, 0.0),
+    "holder": (0, 150.0, 150.0, 0.0),
     "camclip": (0, 215.0, 140.0, 90.0),
     "backplate": (1, 66.0, 128.0, 0.0),
     "faceplate": (1, 150.0, 128.0, 0.0),
@@ -569,8 +580,10 @@ BED_LAYOUT: dict[str, tuple[int, float, float, float]] = {
 
 
 def print_oriented(p: Params, parts: dict[str, cq.Workplane]) -> dict[str, cq.Workplane]:
-    """Parts as they sit on the bed. Only the shell is flipped (back edge down)."""
+    """Parts as they sit on the bed. The shell (back edge down) and holder (floor down) are flipped."""
     oriented = dict(parts)
+    holder_top = holder_height(p) + p.clamp_t
+    oriented["holder"] = parts["holder"].rotate((0, 0, 0), (0, 1, 0), 180).translate((0, 0, holder_top))
     oriented["shell"] = parts["shell"].rotate((0, 0, 0), (0, 1, 0), 180).translate((0, 0, p.depth))
     return oriented
 
@@ -642,7 +655,7 @@ INSTANCE_XML = """    <model_instance>
       <metadata key="identify_id" value="{identify_id}"/>
     </model_instance>
 """
-PLATE_TITLES = ("silver + clamp parts", "black panels")
+PLATE_TITLES = ("silver + holder parts", "black panels")
 
 
 def assign_plates(project: Path) -> None:
@@ -702,9 +715,8 @@ def main() -> None:
         "shell": build_shell(p, d),
         "faceplate": build_faceplate(p, d),
         "grill": build_grill(p, d),
-        "clamp": build_clamp(p),
+        "holder": build_holder(p),
         "camclip": build_camclip(p),
-        "bezel": build_bezel(p),
         "backplate": build_backplate(p, d),
         "stand": build_stand(p, d),
     }
