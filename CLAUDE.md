@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 HAL 9000 is a sophisticated voice-interactive AI system inspired by the AI from "2001: A Space Odyssey". The project combines speech synthesis, recognition, computer vision, face recognition, and conversational AI with a physical round display showing an animated HAL eye.
 
-**Current State (Oct 2026)**: `backend_pipecat/` is the live system — Pipecat 1.14 full-duplex pipeline on the Pi 5 + Hailo-10H, cloud-assisted (Deepgram Flux STT, Claude Opus 5.5, Cartesia HAL voice clone), layered memory (per-person files + HAL's own notes + mem0 OSS), face-driven autonomous conversations, offline Hailo fallback. See `backend_pipecat/README.md`.
+**Current State (Oct 2026)**: `backend_pipecat/` is the live system — Pipecat 1.14 full-duplex pipeline on the Pi 5 + Hailo-10H, cloud-assisted (Deepgram Flux STT, Claude Opus 5.5, Cartesia HAL voice clone), layered memory (per-person files + HAL's own notes + mem0 OSS), face-driven autonomous conversations. No offline conversation mode: without a network HAL says so in the Piper voice and reopens its Wi-Fi setup hotspot (`backend_pipecat/wifi_setup/`). See `backend_pipecat/README.md`.
 **Legacy**: `backend/` (Flask + Vosk + hand-rolled state machine) and `frontend_pipecat/` (Daily.co client) are kept for reference only.
 
 **Deployment constraint**: HAL must be self-contained on the Pi (CPU + Hailo) with internet access. No homelab/Proxmox dependency; cloud APIs are fine.

@@ -10,8 +10,8 @@ Pi 5 (edge)                                  Cloud (over the internet)
 ├─ mic / speakers  ── LocalAudioTransport     ├─ Deepgram Flux      STT + end-of-turn
 ├─ Pi Camera ─ face recognition ─ presence    ├─ Claude Opus 5.5    conversation (tools, 1h prompt cache)
 ├─ Silero VAD + Smart Turn v3.2 (fallback)    ├─ Claude Haiku 5.5   reflection, web search, vision
-├─ Piper HAL voice (fallback)                 └─ Cartesia Sonic     cloned HAL voice
-├─ Hailo-10H: Whisper-Small, Qwen3 (offline)
+├─ Piper HAL voice (fallback, no-network line)└─ Cartesia Sonic     cloned HAL voice
+├─ Hailo-10H: Whisper-Small (optional local ears)
 ├─ mem0 OSS + Qdrant (on disk) + notes.md
 └─ status API :5000 → ESP32 eye display
 ```
@@ -30,7 +30,7 @@ backend_pipecat/
 │  ├─ app.py              AppContext: shared resources, presence → conversation orchestration
 │  ├─ state.py            what HAL is doing right now (feeds the ESP32)
 │  ├─ status_server.py    aiohttp API: /api/hal/display, /api/hal/face_frame, /api/hal/status, …
-│  ├─ connectivity.py     online? → cloud profile : Hailo/offline profile
+│  ├─ connectivity.py     online? no → HAL says so (Piper) and asks for the setup hotspot
 │  ├─ services/           stt.py, tts.py, llm.py factories; hailo_stt.py (Whisper on the NPU)
 │  ├─ tools/              remember / recall_memories / update_notes / web_search / analyze_camera /
 │  │                      get_current_time / end_conversation / introduce_person
@@ -66,9 +66,10 @@ backend_pipecat/
 Strangers: HAL asks their name; when they answer, `introduce_person` links the last
 unknown face encoding to that name and the conversation continues as that person.
 
-Offline: if `api.anthropic.com` is unreachable at session start, the session uses
-`HAILO_ENABLED` → Hailo Whisper + hailo-ollama (Qwen3-1.7B) + Piper. No tools, no memory
-write-back, but HAL still answers.
+No network: HAL does not converse. If none of the cloud services is reachable when a
+conversation would start, HAL says one line in the local Piper voice (it has lost contact,
+join `HAL 9000 Brain Setup`), asks `hal-wifi-setup` to reopen its hotspot, and goes back to
+waiting. The small on-device model that used to stand in for Claude is gone.
 
 ## Setup
 
@@ -140,9 +141,10 @@ connections are saved with DNS pinned to 1.1.1.1 / 8.8.8.8. While its hotspot is
 every three minutes whether a network it already knows has come back, and rejoins it.
 
 Each hotspot stays up for **15 minutes**. If nobody has joined it by then it closes (a phone that
-is connected, or a form just submitted, keeps it open), and HAL carries on without a network: the
-brain offline, the eye on its USB link to the Pi. Both keep trying the networks they already know.
-To get the hotspots back, power HAL off and on.
+is connected, or a form just submitted, keeps it open). Both halves keep trying the networks they
+already know, and the eye carries on over its USB link to the Pi. Saying the wake word with no
+network makes HAL say so and reopens the brain's hotspot for another 15 minutes; the eye's own
+hotspot comes back after a power cycle.
 
 ```bash
 sudo cp systemd/hal-wifi-setup.service /etc/systemd/system/
@@ -198,8 +200,8 @@ longer ones; "Hello HAL" or "HAL, listen" train noticeably cleaner.
 
 Requires HailoRT ≥ 5.2.0 and hailo-apps checked out at `HAILO_APPS_PATH` (default
 `/home/erik/hailo-apps`) with the Whisper HEFs downloaded (`hailo-download-resources`).
-Set `HAILO_ENABLED=true` to use the NPU as the offline fallback (and `STT_PROVIDER=hailo`
-to use it as the primary ears). hailo-ollama must be running for the offline brain.
+Set `HAILO_ENABLED=true` and `STT_PROVIDER=hailo` to use the NPU as HAL's ears. There is no
+on-device brain any more; conversations need the network.
 
 ## Headless (container brain for the mini)
 

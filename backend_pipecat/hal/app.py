@@ -18,10 +18,11 @@ from loguru import logger
 from pipecat.transports.base_transport import BaseTransport
 
 from hal.config import HALConfig
-from hal.connectivity import is_online
+from hal.connectivity import is_online, request_setup_hotspot
 from hal.memory.semantic import SemanticMemory, build_mem0_config
 from hal.memory.store import MemoryStore, slugify
-from hal.pipeline import HALSession, ServiceProfile, SessionDeps, SessionOpening
+from hal.pipeline import HALSession, ServiceProfile, SessionDeps, SessionOpening, speak_notice
+from hal.prompts import FALLBACK_LINES
 from hal.services.volume import VolumeControl
 from hal.state import HALState
 from hal.vision.faces import UNKNOWN
@@ -39,6 +40,8 @@ if TYPE_CHECKING:  # camera stack (OpenCV, dlib) is imported only when vision is
 TransportFactory = Callable[[], BaseTransport]
 
 
+# Don't nag: with no network, HAL says so at most this often.
+OFFLINE_NOTICE_INTERVAL_SECS = 60.0
 def configure_logging(level: str) -> None:
     logger.remove()
     logger.add(sys.stderr, level=level.upper(), enqueue=True)
@@ -97,6 +100,7 @@ class AppContext:
         self._departure_timer: asyncio.Task | None = None
         self._esp32_last_seen: tuple[str, float] | None = None
         self.current_profile: ServiceProfile | None = None
+        self._offline_announced_at = float("-inf")
         self._display_name_until = 0.0
         self._display_task: asyncio.Task | None = None
         self.display_serial = DisplaySerialLink(
@@ -186,10 +190,10 @@ class AppContext:
             transport = transport or (self.transport_factory() if self.transport_factory else None)
             if transport is None:
                 raise RuntimeError("No transport available for conversation")
-            online = await is_online()
-            self.current_profile = ServiceProfile.select(self.config, online=online)
-            if not online and not self.config.hailo.enabled:
-                logger.warning("Offline and Hailo fallback disabled; conversation will likely fail")
+            if not await is_online():
+                await self._announce_offline(transport)
+                return False
+            self.current_profile = ServiceProfile.select(self.config)
             self.session = HALSession(
                 self._deps(), transport, person_name=person_name, profile=self.current_profile, opening=opening
             )
@@ -199,6 +203,28 @@ class AppContext:
                 self.wake.pause()
             self._session_task = asyncio.create_task(self._run_session(self.session), name=f"hal-session-{person_name}")
             return True
+
+    async def _announce_offline(self, transport: BaseTransport) -> None:
+        """No network: say so in the local voice and ask the Wi-Fi setup service for its hotspot."""
+        self.state.online = False
+        request_setup_hotspot()
+        now = time.monotonic()
+        if now - self._offline_announced_at < OFFLINE_NOTICE_INTERVAL_SECS:
+            logger.info("Still offline; not repeating the notice")
+            return
+        self._offline_announced_at = now
+        logger.warning("No network: not starting a conversation")
+        if self.wake:
+            self.wake.pause()            # HAL's own voice must not wake HAL
+        self.state.set_mode("speaking")
+        try:
+            await speak_notice(self.config, self.http, transport, FALLBACK_LINES["offline"])
+        except Exception as error:  # noqa: BLE001 - the notice is best effort; Piper may be down too
+            logger.error(f"Could not speak the offline notice: {error}")
+        finally:
+            self.state.set_mode("idle")
+            if self.wake:
+                self.wake.resume()
 
     async def _run_session(self, session: HALSession) -> None:
         try:
@@ -461,5 +487,5 @@ class AppContext:
         return {"connected": time.time() - seen < 15, "ip": ip, "last_seen_secs_ago": round(time.time() - seen, 1)}
 
     def service_profile_info(self) -> dict:
-        profile = self.current_profile or ServiceProfile.select(self.config, online=True)
+        profile = self.current_profile or ServiceProfile.select(self.config)
         return {**profile.as_dict(), "llm": self.config.llm.model, "side_model": self.config.llm.side_model}

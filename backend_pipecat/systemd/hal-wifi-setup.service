@@ -12,6 +12,9 @@ WorkingDirectory=/home/erik/hal9000/backend_pipecat
 Environment="PYTHONUNBUFFERED=1"
 Environment="PYTHONDONTWRITEBYTECODE=1"
 ExecStart=/usr/bin/python3 -m wifi_setup
+# /run/hal-wifi-setup/reopen: hal.service (user erik) touches it to ask for the hotspot.
+RuntimeDirectory=hal-wifi-setup
+RuntimeDirectoryMode=0777
 # However it ends, never leave the radio stuck in hotspot mode.
 ExecStopPost=-/usr/bin/nmcli connection down id hal-setup-ap
 ExecStopPost=-/usr/sbin/nft delete table ip hal_wifi_setup

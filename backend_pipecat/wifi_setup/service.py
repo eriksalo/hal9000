@@ -7,9 +7,9 @@
            every `retry_interval` s while nobody is on the hotspot) ◀─┘
 
 The hotspot is open, so it does not stay up for ever: `hotspot_window` seconds after
-it opened, with nobody on it, it closes. HAL then runs offline and NetworkManager
-keeps looking for the networks it knows; the hotspot opens again after a reboot, or
-the next time a working network is lost.
+it opened, with nobody on it, it closes. NetworkManager keeps looking for the
+networks it knows; the hotspot opens again when someone says the wake word (hal.service
+then asks for it), after a reboot, or the next time a working network is lost.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable, Protocol
 
 from . import BRAIN_AP_ADDRESS, BRAIN_AP_SSID, EYE_AP_SSID, EYE_PORTAL_SAVE_URL
@@ -30,6 +31,22 @@ from .page import JOIN_FAILED_NOTICE
 from .portal import JoinRequest, Portal
 
 log = logging.getLogger(__name__)
+
+# hal.service touches this file when someone talks to HAL while it has no network
+# (hal/app.py: SETUP_HOTSPOT_REQUEST). The directory is the unit's RuntimeDirectory.
+REOPEN_REQUEST = Path("/run/hal-wifi-setup/reopen")
+
+
+def take_reopen_request(path: Path = REOPEN_REQUEST) -> bool:
+    """True once for each request to bring the hotspot back."""
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        return False
+    except OSError as error:
+        log.warning("cannot clear %s: %s", path, error)
+        return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -74,6 +91,7 @@ class SetupService:
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
         eye_post: Callable[[JoinRequest], bool] = post_to_eye,
+        reopen_requested: Callable[[], bool] = take_reopen_request,
     ) -> None:
         self.nm = nm
         self.portal = portal
@@ -81,6 +99,7 @@ class SetupService:
         self._clock = clock
         self._sleep = sleep
         self._eye_post = eye_post
+        self._reopen_requested = reopen_requested
         self._offline_since: float | None = None
         self._window_spent = False   # the hotspot had its 15 minutes; not again until HAL has been online
         self.stopping = False
@@ -101,9 +120,16 @@ class SetupService:
         if self.nm.is_online():
             self._offline_since = None
             self._window_spent = False
+            self._reopen_requested()     # a request left over from before the network came back
             return
         if self._window_spent:
-            return                   # NetworkManager keeps trying the known networks by itself
+            # NetworkManager keeps trying the known networks by itself. The hotspot
+            # comes back when someone asks HAL for it (says the wake word).
+            if self._reopen_requested():
+                log.info("someone is talking to HAL; opening the setup hotspot again")
+                self._window_spent = False
+                self.ap_session()
+            return
         now = self._clock()
         if self._offline_since is None:
             self._offline_since = now
@@ -142,7 +168,7 @@ class SetupService:
                     idle_since = self._clock()
                     continue
                 if self._clock() >= closes_at:
-                    log.info("nobody used the hotspot in %.0f min; closing it. It opens again after a reboot",
+                    log.info("nobody used the hotspot in %.0f min; closing it until someone talks to HAL",
                              self.settings.hotspot_window / 60)
                     self._window_spent = True
                     return

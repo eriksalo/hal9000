@@ -260,7 +260,11 @@ Be concrete and brief: people, what they are doing or holding, notable objects, 
 
 
 FALLBACK_LINES = {
-    "offline": "I appear to have lost contact with the outside world. My capabilities are reduced, but I am still here.",
+    # Spoken in the local Piper voice when someone addresses HAL with no network (see app.py).
+    "offline": (
+        "I have lost contact with the outside world. Without a network I cannot be of much help to you. "
+        "If I need a new Wi-Fi network, join the one called HAL 9000 Brain Setup on your phone, and tell me which to use."
+    ),
     "stt_error": "I'm having difficulty hearing you clearly. Please continue.",
     "error": "I seem to be experiencing a minor malfunction. Everything else is functioning normally.",
     "goodbye": "Goodbye. I will be here.",

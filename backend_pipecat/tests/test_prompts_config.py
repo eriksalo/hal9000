@@ -69,3 +69,18 @@ def test_display_payload_matches_esp32_contract():
     state.set_mode("speaking")
     state.set_emotion("amused")
     assert state.display_payload() == {"mode": "eye", "state": "speaking", "person": "Erik", "emotion": "amused"}
+
+
+def test_no_offline_brain_but_a_spoken_notice_and_a_hotspot_request(tmp_path):
+    from hal.config import load_config
+    from hal.connectivity import request_setup_hotspot
+    from hal.prompts import FALLBACK_LINES
+
+    config = load_config()
+    assert not hasattr(config.hailo, "offline_model")
+    assert not hasattr(config.stt, "fallback_provider")
+    assert "HAL 9000 Brain Setup" in FALLBACK_LINES["offline"]
+
+    assert request_setup_hotspot(tmp_path / "reopen") is True
+    assert (tmp_path / "reopen").exists()
+    assert request_setup_hotspot(tmp_path / "missing-dir" / "reopen") is False

@@ -30,7 +30,6 @@ from pipecat.processors.aggregators.llm_response_universal import (
     LLMUserAggregatorParams,
 )
 from pipecat.transports.base_transport import BaseTransport
-from pipecat.utils.types import NOT_GIVEN
 
 from hal.config import HALConfig, STTProvider, TTSProvider
 from hal.memory.extraction import ConversationReflector
@@ -47,7 +46,7 @@ from hal.prompts import (
     wake_context_note,
     wake_instruction,
 )
-from hal.services.llm import build_claude, build_offline_llm
+from hal.services.llm import build_claude
 from hal.services.audio_gain import InputGainProcessor
 from hal.services.clips import available_clips, clip_line, load_clip_pcm, pcm_duration_secs
 from hal.services.echo_mute import EchoMuteProcessor
@@ -102,21 +101,35 @@ EMOTION_SYSTEM = (
 
 @dataclass(frozen=True)
 class ServiceProfile:
-    """Which concrete services a session uses; chosen per session from connectivity."""
+    """Which concrete services a session uses.
+
+    There is no offline profile: without a network HAL does not converse, it says
+    so (``speak_notice``) and waits to be connected.
+    """
 
     stt: STTProvider
     tts: TTSProvider
-    offline: bool = False
 
     @staticmethod
-    def select(config: HALConfig, *, online: bool) -> "ServiceProfile":
-        if online:
-            return ServiceProfile(stt=config.stt.provider, tts=config.tts.provider)
-        stt = "hailo" if config.hailo.enabled else config.stt.fallback_provider
-        return ServiceProfile(stt=stt, tts="piper", offline=True)
+    def select(config: HALConfig) -> "ServiceProfile":
+        return ServiceProfile(stt=config.stt.provider, tts=config.tts.provider)
 
     def as_dict(self) -> dict:
-        return {"stt": self.stt, "tts": self.tts, "offline": self.offline}
+        return {"stt": self.stt, "tts": self.tts}
+
+
+async def speak_notice(config: HALConfig, http: aiohttp.ClientSession, transport: BaseTransport, text: str) -> None:
+    """Say one line in the local Piper voice with no conversation around it.
+
+    Used when there is no network: nothing here leaves the device.
+    """
+    tts = build_tts(config, session=http, provider="piper")
+    task = PipelineTask(
+        Pipeline([tts, transport.output()]),
+        params=PipelineParams(audio_out_sample_rate=config.audio.output_sample_rate),
+    )
+    await task.queue_frames([TTSSpeakFrame(text=text), EndFrame()])
+    await PipelineRunner(handle_sigint=False).run(task)
 
 
 @dataclass
@@ -179,7 +192,7 @@ class HALSession:
             task = await self._build()
             state.person = None if self.is_unknown else self.person_name
             state.in_conversation = True
-            state.online = not self.profile.offline
+            state.online = True
             state.set_mode("thinking")
             await task.queue_frames(self._opening_frames())
             self._runner = PipelineRunner(handle_sigint=False)
@@ -242,10 +255,10 @@ class HALSession:
             timezone=cfg.timezone,
         )
 
-        searcher = WebSearcher(deps.anthropic, model=cfg.llm.side_model) if (cfg.llm.enable_web_search and not self.profile.offline) else None
+        searcher = WebSearcher(deps.anthropic, model=cfg.llm.side_model) if cfg.llm.enable_web_search else None
         camera = (
             CameraAnalyzer(deps.anthropic, deps.camera, model=cfg.llm.side_model)
-            if (deps.camera and cfg.llm.enable_vision and not self.profile.offline)
+            if (deps.camera and cfg.llm.enable_vision)
             else None
         )
         self._toolbox = HALToolbox(
@@ -266,12 +279,11 @@ class HALSession:
 
         context = LLMContext(
             messages=[{"role": "system", "content": system_prompt}],
-            # The small offline model gets no tools; NOT_GIVEN keeps `tools` out of the request entirely.
-            tools=self._toolbox.schemas() if not self.profile.offline else NOT_GIVEN,
+            tools=self._toolbox.schemas(),
         )
 
         stt = build_stt(cfg, provider=self.profile.stt, extra_keyterms=self._session_keyterms())
-        llm = build_offline_llm(cfg) if self.profile.offline else build_claude(cfg)
+        llm = build_claude(cfg)
         tts = build_tts(cfg, session=deps.http, provider=self.profile.tts)
 
         aggregators = LLMContextAggregatorPair(
@@ -547,16 +559,14 @@ class HALSession:
             return
         deps = self.deps
         notes = PersonNotes(deps.store.person_dir(record.person_name))
-        if not self.profile.offline:
-            reflector = ConversationReflector(deps.anthropic, model=self.config.llm.side_model)
-            reflection = await reflector.reflect(record.person_name, record.transcript(), notes.read())
-            record.extracted_facts = reflection.facts
-            record.summary = reflection.summary
-            record.mood = reflection.mood
-            record.open_threads = reflection.open_threads
-            for fact in reflection.facts:
-                notes.append(fact)
+        reflector = ConversationReflector(deps.anthropic, model=self.config.llm.side_model)
+        reflection = await reflector.reflect(record.person_name, record.transcript(), notes.read())
+        record.extracted_facts = reflection.facts
+        record.summary = reflection.summary
+        record.mood = reflection.mood
+        record.open_threads = reflection.open_threads
+        for fact in reflection.facts:
+            notes.append(fact)
         deps.store.finish_conversation(record, self._end_reason)
         deps.state.conversation_count += 1
-        if not self.profile.offline:
-            asyncio.create_task(deps.semantic.ingest(record.as_messages(), record.person_name), name="hal-mem0-ingest")
+        asyncio.create_task(deps.semantic.ingest(record.as_messages(), record.person_name), name="hal-mem0-ingest")

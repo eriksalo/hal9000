@@ -1,9 +1,10 @@
-"""Is the outside world reachable? Decides between cloud and Hailo-only operation."""
+"""Is the outside world reachable? Without it HAL does not converse; it says so and waits."""
 
 from __future__ import annotations
 
 import asyncio
 import socket
+from pathlib import Path
 
 from loguru import logger
 
@@ -33,3 +34,18 @@ async def is_online(timeout: float = 2.0) -> bool:
             return True
     logger.warning("No internet connectivity detected")
     return False
+
+
+# hal-wifi-setup.service (root) watches for this file and reopens its setup hotspot;
+# the directory is its RuntimeDirectory. Shared with wifi_setup/service.py.
+SETUP_HOTSPOT_REQUEST = Path("/run/hal-wifi-setup/reopen")
+
+
+def request_setup_hotspot(path: Path = SETUP_HOTSPOT_REQUEST) -> bool:
+    """Ask the Wi-Fi setup service for its hotspot. False where that service is not installed."""
+    try:
+        path.touch()
+    except OSError as error:
+        logger.debug(f"No Wi-Fi setup service to ask ({error})")
+        return False
+    return True

@@ -23,7 +23,7 @@ from wifi_setup.nm import (
 )
 from wifi_setup.page import form_page, trying_page
 from wifi_setup.portal import JoinRequest, Portal, parse_join_form
-from wifi_setup.service import Settings, SetupService
+from wifi_setup.service import Settings, SetupService, take_reopen_request
 
 
 class FakeRunner:
@@ -314,7 +314,7 @@ def make_service(nm: FakeNM, portal: FakePortal, clock: Clock, eye_posts: list[J
         return True
 
     return SetupService(nm, portal, Settings(grace=60, poll=10, retry_interval=180, reply_delay=0),
-                        clock=clock, sleep=clock.sleep, eye_post=eye_post)
+                        clock=clock, sleep=clock.sleep, eye_post=eye_post, reopen_requested=lambda: False)
 
 
 def test_hotspot_waits_for_the_grace_period() -> None:
@@ -440,3 +440,27 @@ def test_hotspot_outlives_its_window_while_a_phone_is_connected() -> None:
     portal = FakePortal(clock, [None] * 250 + [JoinRequest("Venue", "longenough")])   # 1250 s in
     make_service(nm, portal, clock).ap_session()
     assert nm.active == "Venue"
+
+
+def test_wake_word_request_reopens_a_closed_hotspot() -> None:
+    clock = Clock()
+    nm = FakeNM(visible=[], passwords={})
+    service = make_service(nm, FakePortal(clock), clock)
+    service.ap_session()             # the 15 minutes run out
+    sessions: list[float] = []
+    run_session = service.ap_session
+    service.ap_session = lambda: (sessions.append(clock.now), run_session())[1]  # type: ignore[method-assign]
+    requests = [True]
+    service._reopen_requested = lambda: bool(requests and requests.pop())
+    service.tick()                   # the request opens a whole new window
+    assert len(sessions) == 1
+    service.tick()                   # no new request: stays closed
+    assert len(sessions) == 1
+
+
+def test_take_reopen_request_consumes_the_file(tmp_path) -> None:
+    request = tmp_path / "reopen"
+    assert take_reopen_request(request) is False
+    request.touch()
+    assert take_reopen_request(request) is True
+    assert take_reopen_request(request) is False

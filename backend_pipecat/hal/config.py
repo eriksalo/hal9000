@@ -66,7 +66,6 @@ class LLMConfig:
 @dataclass(frozen=True)
 class STTConfig:
     provider: STTProvider = "deepgram_flux"
-    fallback_provider: STTProvider = "whisper"
     deepgram_api_key: str = ""
     keyterms: tuple[str, ...] = ("HAL", "Dave", "Discovery")
     whisper_model: str = "base.en"
@@ -77,7 +76,6 @@ class STTConfig:
 @dataclass(frozen=True)
 class TTSConfig:
     provider: TTSProvider = "cartesia"
-    fallback_provider: TTSProvider = "piper"
     cartesia_api_key: str = ""
     cartesia_voice_id: str = ""
     cartesia_model: str = "sonic-3"
@@ -187,8 +185,6 @@ class VisionConfig:
 @dataclass(frozen=True)
 class HailoConfig:
     enabled: bool = False
-    ollama_url: str = "http://localhost:8000"
-    offline_model: str = "qwen3:1.7b"
     vlm_enabled: bool = False
 
 
@@ -312,7 +308,6 @@ def load_config(dotenv_path: Path | None = None) -> HALConfig:
         ),
         stt=STTConfig(
             provider=_env("STT_PROVIDER", "deepgram_flux"),  # type: ignore[arg-type]
-            fallback_provider=_env("STT_FALLBACK_PROVIDER", "whisper"),  # type: ignore[arg-type]
             deepgram_api_key=_env("DEEPGRAM_API_KEY"),
             keyterms=tuple(k.strip() for k in _env("STT_KEYTERMS", "HAL,Dave,Discovery").split(",") if k.strip()),
             whisper_model=_env("WHISPER_MODEL", "base.en"),
@@ -321,7 +316,6 @@ def load_config(dotenv_path: Path | None = None) -> HALConfig:
         ),
         tts=TTSConfig(
             provider=_env("TTS_PROVIDER", "cartesia"),  # type: ignore[arg-type]
-            fallback_provider=_env("TTS_FALLBACK_PROVIDER", "piper"),  # type: ignore[arg-type]
             cartesia_api_key=_env("CARTESIA_API_KEY"),
             cartesia_voice_id=_env("CARTESIA_VOICE_ID"),
             cartesia_model=_env("CARTESIA_MODEL", "sonic-3"),
@@ -389,8 +383,6 @@ def load_config(dotenv_path: Path | None = None) -> HALConfig:
         ),
         hailo=HailoConfig(
             enabled=_env_bool("HAILO_ENABLED", False),
-            ollama_url=_env("HAILO_OLLAMA_URL", "http://localhost:8000"),
-            offline_model=_env("HAILO_OFFLINE_MODEL", "qwen3:1.7b"),
             vlm_enabled=_env_bool("HAILO_VLM_ENABLED", False),
         ),
         server=ServerConfig(
