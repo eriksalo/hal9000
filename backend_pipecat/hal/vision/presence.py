@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Awaitable, Callable
 
 import numpy as np
@@ -32,6 +33,7 @@ class PresenceMonitor:
         self._detection_callbacks: list[DetectionsCallback] = []
         self._task: asyncio.Task | None = None
         self._last_unknown_encoding: np.ndarray | None = None
+        self._last_unknown_at = 0.0
         self._last_frame_seq: int | None = None
 
     def on_presence(self, callback: PresenceCallback) -> None:
@@ -60,6 +62,12 @@ class PresenceMonitor:
         """Encoding of the most recently seen unknown face (for registration)."""
         return self._last_unknown_encoding
 
+    def unknown_encoding_since(self, since: float) -> np.ndarray | None:
+        """The last unknown face, if the camera saw it at or after ``since`` (epoch seconds)."""
+        if self._last_unknown_encoding is None or self._last_unknown_at < since:
+            return None
+        return self._last_unknown_encoding
+
     async def _loop(self) -> None:
         logger.info("Presence monitor running")
         while True:
@@ -84,6 +92,7 @@ class PresenceMonitor:
                     detections.append((name, location))
                     if name == UNKNOWN:
                         self._last_unknown_encoding = encoding
+                        self._last_unknown_at = time.time()
                 height, width = frame.shape[:2]
                 await self._report(detections, width, height)
             except asyncio.CancelledError:

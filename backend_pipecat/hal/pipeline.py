@@ -274,7 +274,7 @@ class HALSession:
             on_end_requested=self._on_end_requested,
             on_play_clip=self._play_clip,
             clip_names=available_clips(cfg.clips_dir),
-            on_person_identified=self._on_person_identified if (self.is_unknown and deps.identify_person) else None,
+            on_person_identified=self._on_person_identified if deps.identify_person else None,
         )
 
         context = LLMContext(
@@ -534,17 +534,31 @@ class HALSession:
             logger.warning("Goodbye turn did not complete in time; forcing EndFrame")
             await self.task.queue_frame(EndFrame())
 
-    async def _on_person_identified(self, name: str) -> bool:
+    async def _on_person_identified(self, name: str, is_current_speaker: bool = True) -> bool:
+        """Link the unknown face in view to ``name``.
+
+        When they are the one HAL is talking to (always so in a stranger's session),
+        the conversation becomes theirs: transcript, notes and memory follow the new
+        name. Someone merely introduced by the current partner only gets their face
+        enrolled, and the conversation stays where it is.
+        """
         if not self.deps.identify_person:
             return False
+        previous = self.person_name
         ok = await self.deps.identify_person(name)
+        if ok and not (is_current_speaker or self.is_unknown):
+            logger.info(f"{previous} introduced {name}; face enrolled")
+            return True
+        if ok and name == previous:
+            return True
         if ok:
-            logger.info(f"Unknown person identified as {name}")
+            logger.info(f"{'Unknown person' if self.is_unknown else previous + ' turned out to be'} identified as {name}")
             self.person_name = name
             self.deps.state.person = name
             if self.record:
                 self.record.person_name = name
             if self._toolbox:
+                self._toolbox.person_name = name
                 self._toolbox.notes = PersonNotes(self.deps.store.person_dir(name))
             self.deps.store.start_conversation(name)
         return ok

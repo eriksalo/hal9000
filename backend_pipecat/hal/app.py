@@ -42,6 +42,12 @@ TransportFactory = Callable[[], BaseTransport]
 
 # Don't nag: with no network, HAL says so at most this often.
 OFFLINE_NOTICE_INTERVAL_SECS = 60.0
+# An unknown face seen up to this long before a stranger's session began is theirs.
+UNKNOWN_FACE_LEAD_SECS = 30.0
+# Someone introduced during another person's session must have been in view this recently.
+INTRODUCED_FACE_MAX_AGE_SECS = 10.0
+
+
 def configure_logging(level: str) -> None:
     logger.remove()
     logger.add(sys.stderr, level=level.upper(), enqueue=True)
@@ -366,12 +372,28 @@ class AppContext:
     # ---- faces ------------------------------------------------------------------------
 
     async def _identify_person(self, name: str) -> bool:
-        return self.register_last_unknown_face(name)
+        return self.register_last_unknown_face(name, since=self._unknown_face_cutoff())
 
-    def register_last_unknown_face(self, name: str) -> bool:
+    def _unknown_face_cutoff(self) -> float:
+        """How old an unknown face may be and still belong to the person being introduced.
+
+        A session that began with a stranger accepts any face seen since shortly
+        before it started. In a session with someone HAL knows, the newcomer must be
+        in view now: an older unknown face could be anybody, or a poor view of the
+        partner.
+        """
+        session = self.session
+        if session is not None and session.is_unknown and session.record is not None:
+            return session.record.started_at.timestamp() - UNKNOWN_FACE_LEAD_SECS
+        return time.time() - INTRODUCED_FACE_MAX_AGE_SECS
+
+    def register_last_unknown_face(self, name: str, *, since: float | None = None) -> bool:
         if not (self.presence and self.recognizer):
             return False
-        encoding = self.presence.last_unknown_encoding
+        if since is None:
+            encoding = self.presence.last_unknown_encoding
+        else:
+            encoding = self.presence.unknown_encoding_since(since)
         if encoding is None:
             return False
         self.recognizer.register(name, encoding)

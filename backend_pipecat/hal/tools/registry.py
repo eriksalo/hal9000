@@ -39,7 +39,7 @@ class HALToolbox:
         on_end_requested: Callable[[str], Awaitable[None]] | None = None,
         on_play_clip: Callable[[str], Awaitable[None]] | None = None,
         clip_names: list[str] | None = None,
-        on_person_identified: Callable[[str], Awaitable[bool]] | None = None,
+        on_person_identified: Callable[[str, bool], Awaitable[bool]] | None = None,
     ):
         self.person_name = person_name
         self.store = store
@@ -144,14 +144,27 @@ class HALToolbox:
                 FunctionSchema(
                     name="introduce_person",
                     description=(
-                        "Record a newly introduced person's name. Before calling this, repeat the name back "
-                        "to them and confirm you have it right (e.g. 'Erik — have I got that right?'); if they "
-                        "correct you, use the corrected version. Only call this once they have confirmed, and "
-                        "pass the confirmed name. It links their face to the name so you will know them next "
-                        "time, so do not call it on a name you have not yet confirmed."
+                        "Record the name of someone you have not met before, whenever you learn it: a stranger "
+                        "telling you who they are, the person you are talking with turning out not to be who "
+                        "you assumed, or the person you are talking with introducing someone who is with them. "
+                        "Before calling this, repeat the name back and confirm you have it right (e.g. 'Erik — "
+                        "have I got that right?'); if they correct you, use the corrected version. Only call "
+                        "this once the name is confirmed, and pass the confirmed name. It links the unfamiliar "
+                        "face your camera sees to the name so you will know them next time. If it reports "
+                        "no_face_captured, ask them to look at your camera and call it again."
                     ),
-                    properties={"name": {"type": "string", "description": "Their confirmed first name."}},
-                    required=["name"],
+                    properties={
+                        "name": {"type": "string", "description": "Their confirmed first name."},
+                        "is_current_speaker": {
+                            "type": "boolean",
+                            "description": (
+                                "True if this is the person you are talking with right now (you had not been "
+                                "introduced, or you were addressing them by the wrong name). False if the "
+                                "person you are talking with is still here and is introducing someone else."
+                            ),
+                        },
+                    },
+                    required=["name", "is_current_speaker"],
                     handler=self._introduce_person,
                 )
             )
@@ -267,9 +280,8 @@ class HALToolbox:
         if not name or not self.on_person_identified:
             await params.result_callback({"status": "ignored"})
             return
-        ok = await self.on_person_identified(name)
-        if ok:
-            self.person_name = name
+        is_current_speaker = bool(params.arguments.get("is_current_speaker", True))
+        ok = await self.on_person_identified(name, is_current_speaker)
         await params.result_callback({"status": "registered" if ok else "no_face_captured", "name": name})
 
     async def _web_search(self, params: FunctionCallParams) -> None:
