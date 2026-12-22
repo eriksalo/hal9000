@@ -598,7 +598,7 @@ def export_3mf(stl_paths: list[Path], target: Path, studio: Path) -> None:
         str(studio), "--load-settings", f"{machine};{process}", "--load-filaments", str(filament),
         "--arrange", "0", "--orient", "0", "--export-3mf", str(target), *map(str, stl_paths),
     ]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=300)
+    result = subprocess.run(command, capture_output=True, text=True, timeout=300, cwd=preset_dir)
     if result.returncode != 0 or not target.exists():
         raise RuntimeError(f"Bambu Studio exited {result.returncode}: {result.stdout[-2000:]} {result.stderr[-2000:]}")
     assign_plates(target)
