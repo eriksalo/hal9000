@@ -13,9 +13,12 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import math
 import re
+import subprocess
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -523,6 +526,131 @@ def export(parts: dict[str, cq.Workplane], out_dir: Path) -> None:
         log.info(f"wrote {out_dir / label}.step/.stl")
 
 
+PLATE_PITCH = 256.0 * 1.2  # Bambu Studio's spacing between plate origins
+
+# name -> (plate, bed x, bed y of the part centre, rotation about Z). Plate 0 is the
+# silver print plus the hidden clamp parts, plate 1 the black panels. x < 18 at the
+# front is the P1S purge exclusion zone.
+BED_LAYOUT: dict[str, tuple[int, float, float, float]] = {
+    "shell": (0, 66.0, 128.0, 0.0),
+    "stand": (0, 160.0, 60.0, 0.0),
+    "bezel": (0, 150.0, 140.0, 0.0),
+    "clamp": (0, 150.0, 210.0, 0.0),
+    "camclip": (0, 215.0, 140.0, 90.0),
+    "backplate": (1, 66.0, 128.0, 0.0),
+    "faceplate": (1, 150.0, 128.0, 0.0),
+    "grill": (1, 217.0, 128.0, 90.0),
+}
+
+
+def print_oriented(p: Params, parts: dict[str, cq.Workplane]) -> dict[str, cq.Workplane]:
+    """Parts as they sit on the bed. Only the shell is flipped (back edge down)."""
+    oriented = dict(parts)
+    oriented["shell"] = parts["shell"].rotate((0, 0, 0), (0, 1, 0), 180).translate((0, 0, p.depth))
+    return oriented
+
+
+def place_on_bed(name: str, part: cq.Workplane) -> cq.Workplane:
+    plate, bed_x, bed_y, turn = BED_LAYOUT[name]
+    part = part.rotate((0, 0, 0), (0, 0, 1), turn)
+    bb = part.val().BoundingBox()
+    centre_x, centre_y = (bb.xmin + bb.xmax) / 2, (bb.ymin + bb.ymax) / 2
+    return part.translate((plate * PLATE_PITCH + bed_x - centre_x, bed_y - centre_y, -bb.zmin))
+
+
+def export_print_stls(p: Params, parts: dict[str, cq.Workplane], out_dir: Path) -> list[Path]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    paths = []
+    for name, part in print_oriented(p, parts).items():
+        path = out_dir / f"{PART_PREFIX}{name}.stl"
+        cq.exporters.export(place_on_bed(name, part), str(path))
+        paths.append(path)
+    return paths
+
+
+def resolved_preset(preset: Path, out_dir: Path) -> Path:
+    """Flatten a Bambu system preset's `inherits` chain; the CLI does not resolve it itself."""
+    chain = [json.loads(preset.read_text(encoding="utf-8"))]
+    while chain[-1].get("inherits"):
+        parent = preset.parent / f"{chain[-1]['inherits']}.json"
+        if not parent.exists():
+            raise FileNotFoundError(f"Bambu Studio preset missing: {parent}")
+        chain.append(json.loads(parent.read_text(encoding="utf-8")))
+    merged: dict[str, object] = {}
+    for layer in reversed(chain):
+        merged.update(layer)
+    merged["inherits"] = ""
+    flat = out_dir / preset.name
+    flat.write_text(json.dumps(merged, indent=1), encoding="utf-8")
+    return flat
+
+
+def export_3mf(stl_paths: list[Path], target: Path, studio: Path) -> None:
+    """Bambu Studio project for the P1S: parts in print orientation, laid out per BED_LAYOUT."""
+    if not studio.exists():
+        raise FileNotFoundError(f"Bambu Studio not found at {studio}; pass --bambu-studio")
+    profiles = studio.parent / "resources" / "profiles" / "BBL"
+    preset_dir = stl_paths[0].parent
+    machine = resolved_preset(profiles / "machine" / "Bambu Lab P1S 0.4 nozzle.json", preset_dir)
+    process = resolved_preset(profiles / "process" / "0.20mm Standard @BBL X1C.json", preset_dir)
+    filament = resolved_preset(profiles / "filament" / "Bambu PLA Basic @BBL X1C.json", preset_dir)
+    command = [
+        str(studio), "--load-settings", f"{machine};{process}", "--load-filaments", str(filament),
+        "--arrange", "0", "--orient", "0", "--export-3mf", str(target), *map(str, stl_paths),
+    ]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=300)
+    if result.returncode != 0 or not target.exists():
+        raise RuntimeError(f"Bambu Studio exited {result.returncode}: {result.stdout[-2000:]} {result.stderr[-2000:]}")
+    assign_plates(target)
+    log.info(f"wrote {target}")
+
+
+PLATE_XML = """  <plate>
+    <metadata key="plater_id" value="{number}"/>
+    <metadata key="plater_name" value="{title}"/>
+    <metadata key="locked" value="false"/>
+{instances}  </plate>
+"""
+INSTANCE_XML = """    <model_instance>
+      <metadata key="object_id" value="{object_id}"/>
+      <metadata key="instance_id" value="0"/>
+      <metadata key="identify_id" value="{identify_id}"/>
+    </model_instance>
+"""
+PLATE_TITLES = ("silver + clamp parts", "black panels")
+
+
+def assign_plates(project: Path) -> None:
+    """The CLI keeps our positions but lists no objects per plate; write the plate table."""
+    config_name = "Metadata/model_settings.config"
+    with zipfile.ZipFile(project) as archive:
+        entries = [(info, archive.read(info.filename)) for info in archive.infolist()]
+    config = next(data for info, data in entries if info.filename == config_name).decode("utf-8")
+    object_ids = dict(
+        (name.removeprefix(PART_PREFIX).removesuffix(".stl"), object_id)
+        for object_id, name in re.findall(r'<object id="(\d+)">\s*<metadata key="name" value="([^"]+)"', config)
+    )
+    missing = set(BED_LAYOUT) - set(object_ids)
+    if missing:
+        raise ValueError(f"{project}: parts missing from the project: {sorted(missing)}")
+    plates = ""
+    for plate, title in enumerate(PLATE_TITLES):
+        names = [name for name, layout in BED_LAYOUT.items() if layout[0] == plate]
+        instances = "".join(
+            INSTANCE_XML.format(object_id=object_ids[name], identify_id=100 * (plate + 1) + index)
+            for index, name in enumerate(names)
+        )
+        plates += PLATE_XML.format(number=plate + 1, title=title, instances=instances)
+    config, count = re.subn(r"  <plate>.*</plate>\n", lambda _: plates, config, flags=re.S)
+    if count != 1:
+        raise ValueError(f"{project}: no plate table found in {config_name}")
+    with zipfile.ZipFile(project, "w", zipfile.ZIP_DEFLATED) as archive:
+        for info, data in entries:
+            if info.filename.startswith("Metadata/") and info.filename.endswith(".png"):
+                continue  # stale single-plate thumbnails
+            archive.writestr(info.filename, config.encode("utf-8") if info.filename == config_name else data)
+
+
 def export_preview(parts: dict[str, cq.Workplane], out_dir: Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     for name, part in parts.items():
@@ -534,6 +662,8 @@ def main() -> None:
     parser.add_argument("--scale", type=float, default=Params.scale)
     parser.add_argument("--depth", type=float, default=Params.depth)
     parser.add_argument("--out", type=Path, default=Path(__file__).parent / "out")
+    parser.add_argument("--3mf", dest="make_3mf", action="store_true", help="also write a Bambu Studio P1S project")
+    parser.add_argument("--bambu-studio", type=Path, default=Path("C:/Program Files/Bambu Studio/bambu-studio.exe"))
     parser.add_argument("--dry-run", action="store_true", help="print dimensions, write nothing")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -555,6 +685,9 @@ def main() -> None:
     }
     export(parts, args.out)
     export_preview(build_assembly(p, d, parts), args.out / "preview")
+    if args.make_3mf:
+        stl_paths = export_print_stls(p, parts, args.out / "preview" / "print")
+        export_3mf(stl_paths, args.out / "Hal9000 mini.3mf", args.bambu_studio)
 
 
 if __name__ == "__main__":
