@@ -82,7 +82,7 @@ class Params:
 
     label_full_w: float = 93.0  # sticker on the full-size model; scaled with the case
     label_full_h: float = 18.0
-    label_depth: float = 0.4
+    label_depth: float = 0.0  # 0 = solid face, sticker goes on the surface; >0 cuts a recess
 
     grill_hole: float = 1.8
     grill_pitch: float = 3.0
@@ -378,7 +378,8 @@ def build_faceplate(p: Params, d: Dims) -> cq.Workplane:
     label_w, label_h = p.label_full_w * p.scale, p.label_full_h * p.scale
     margin = label_margin(p, d.panel_w)
     label_y1 = length - margin
-    plate = plate.cut(box(-label_w / 2, label_w / 2, label_y1 - label_h, label_y1, 0, p.label_depth))
+    if p.label_depth > 0:
+        plate = plate.cut(box(-label_w / 2, label_w / 2, label_y1 - label_h, label_y1, 0, p.label_depth))
     return plate
 
 
@@ -509,7 +510,7 @@ def report(p: Params, d: Dims) -> None:
     log.info(f"shell      {d.width:.1f} x {d.length:.1f} x {p.depth:.1f} mm, walls {p.trim:.1f} front / {p.trim + p.ledge:.1f} back")
     log.info(f"faceplate  {d.panel_w - 2 * p.fit:.1f} x {d.face_y1 - d.face_y0 - 2 * p.fit:.1f}, sunk {p.recess:.1f}")
     label_w = p.label_full_w * p.scale
-    log.info(f"label      {label_w:.1f} x {p.label_full_h * p.scale:.1f} recess, {(d.panel_w - 2 * p.fit - label_w) / 2:.2f} from top and sides")
+    log.info(f"label      {label_w:.1f} x {p.label_full_h * p.scale:.1f} {'recess' if p.label_depth > 0 else 'area (no recess)'}, {(d.panel_w - 2 * p.fit - label_w) / 2:.2f} from top and sides")
     log.info(f"grill      {d.panel_w - 2 * p.fit:.1f} x {d.grill_y1 - d.grill_y0 - 2 * p.fit:.1f}, sunk {p.recess:.1f}")
     stack = p.recess + d.clamp_z + p.clamp_t
     log.info(f"eye stack  clamp back {stack:.1f} mm behind shell front (depth {p.depth:.1f})")
