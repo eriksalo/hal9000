@@ -146,7 +146,10 @@ class NetworkManager:
         return sorted(best.values(), key=lambda network: -network.signal)
 
     def wifi_profiles(self) -> list[Profile]:
-        """Saved networks HAL can rejoin, highest autoconnect priority first."""
+        """Saved networks HAL may rejoin by itself, highest autoconnect priority first.
+
+        A profile with autoconnect switched off is left alone: someone turned it off on purpose.
+        """
         listing = self._read(["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show"])
         profiles: list[Profile] = []
         for line in listing.stdout.splitlines():
@@ -154,11 +157,12 @@ class NetworkManager:
             if len(fields) < 2 or fields[1] != "802-11-wireless" or fields[0] in (AP_PROFILE, HANDOFF_PROFILE):
                 continue
             detail = self._read(
-                ["nmcli", "-g", "802-11-wireless.ssid,802-11-wireless.mode,connection.autoconnect-priority",
+                ["nmcli", "-g",
+                 "802-11-wireless.ssid,802-11-wireless.mode,connection.autoconnect-priority,connection.autoconnect",
                  "connection", "show", "id", fields[0]]
             )
             values = detail.stdout.splitlines()
-            if not detail.ok or len(values) < 3 or values[1] != "infrastructure":
+            if not detail.ok or len(values) < 4 or values[1] != "infrastructure" or values[3] != "yes":
                 continue
             priority = int(values[2]) if values[2].lstrip("-").isdigit() else 0
             profiles.append(Profile(fields[0], split_terse(values[0])[0], priority))

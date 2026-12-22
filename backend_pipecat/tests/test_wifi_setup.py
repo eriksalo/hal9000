@@ -75,9 +75,10 @@ def test_is_online(status: str, online: bool) -> None:
 
 def test_wifi_profiles_skip_hotspots_and_sort_by_priority() -> None:
     runner = FakeRunner({
-        "NAME,TYPE": CommandResult(0, f"SALO:802-11-wireless\n{AP_PROFILE}:802-11-wireless\nVenue:802-11-wireless\nWired connection 1:802-3-ethernet\n"),
-        "show id SALO": CommandResult(0, "SALO\ninfrastructure\n0\n"),
-        "show id Venue": CommandResult(0, "Venue\ninfrastructure\n10\n"),
+        "NAME,TYPE": CommandResult(0, f"SALO:802-11-wireless\n{AP_PROFILE}:802-11-wireless\nVenue:802-11-wireless\nOff:802-11-wireless\nWired connection 1:802-3-ethernet\n"),
+        "show id SALO": CommandResult(0, "SALO\ninfrastructure\n0\nyes\n"),
+        "show id Venue": CommandResult(0, "Venue\ninfrastructure\n10\nyes\n"),
+        "show id Off": CommandResult(0, "Off\ninfrastructure\n0\nno\n"),   # autoconnect off: never rejoined
     })
     assert NetworkManager(runner).wifi_profiles() == [Profile("Venue", "Venue", 10), Profile("SALO", "SALO", 0)]
 
@@ -85,7 +86,7 @@ def test_wifi_profiles_skip_hotspots_and_sort_by_priority() -> None:
 def test_add_wifi_pins_dns_and_avoids_existing_names() -> None:
     runner = FakeRunner({
         "NAME,TYPE": CommandResult(0, "SALO:802-11-wireless\n"),
-        "show id SALO": CommandResult(0, "SALO\ninfrastructure\n0\n"),
+        "show id SALO": CommandResult(0, "SALO\ninfrastructure\n0\nyes\n"),
     })
     name = NetworkManager(runner).add_wifi("SALO", "correct horse")
     assert name == "SALO 2"
