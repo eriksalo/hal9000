@@ -83,3 +83,34 @@ def test_search_model_is_told_the_date(monkeypatch: pytest.MonkeyPatch) -> None:
     client = FakeClient([reply("end_turn", block("text", "Cold."))])
     run_search(client, monkeypatch)
     assert f"{datetime.now().year}" in client.calls[0]["system"]
+
+
+def run_backup(engine_search) -> str:
+    return asyncio.run(search_module._ddg_fallback("broncos", engine_search=engine_search))
+
+
+def test_backup_moves_past_a_failing_engine() -> None:
+    tried: list[str] = []
+
+    def engine_search(query: str, engine: str, max_results: int) -> list[dict]:
+        tried.append(engine)
+        if engine == search_module.BACKUP_ENGINES[0]:
+            raise TimeoutError("operation timed out")
+        return [{"title": "Standings", "body": "Denver 11-3"}]
+
+    assert run_backup(engine_search) == "Standings: Denver 11-3"
+    assert tried == list(search_module.BACKUP_ENGINES[:2])
+
+
+def test_backup_reports_nothing_found_when_engines_answer_empty() -> None:
+    def engine_search(query: str, engine: str, max_results: int) -> list[dict]:
+        raise RuntimeError("No results found.")
+
+    assert run_backup(engine_search) == "I found nothing useful about broncos."
+
+
+def test_backup_is_unavailable_only_when_every_engine_fails() -> None:
+    def engine_search(query: str, engine: str, max_results: int) -> list[dict]:
+        raise TimeoutError("operation timed out")
+
+    assert run_backup(engine_search) == search_module.UNAVAILABLE

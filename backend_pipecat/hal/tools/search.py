@@ -2,12 +2,13 @@
 
 Runs Anthropic's server-side web search on a fast side model and returns a
 short spoken-style answer, so the conversation model never has to read raw
-search results. Falls back to DuckDuckGo snippets if the API call fails.
+search results. Falls back to plain search-engine snippets if the API call fails.
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from datetime import datetime
 
 import anthropic
@@ -77,26 +78,59 @@ class WebSearcher:
         if not text:
             logger.warning(
                 f"Web search returned no text (stop_reason={response.stop_reason}, "
-                f"blocks={[block.type for block in response.content]}); falling back to DuckDuckGo"
+                f"blocks={[block.type for block in response.content]}); falling back to the backup search"
             )
         return text
 
 
-async def _ddg_fallback(query: str, max_results: int = 4) -> str:
-    try:
-        from ddgs import DDGS
-    except ImportError:
-        return "Web search is unavailable right now."
+# Tried in order until one returns results. From the Pi (Dec 2026) Bing and Yahoo answer in about a second;
+# the library's "auto" picks engines at random and gave up when one of them (Mojeek) timed out.
+BACKUP_ENGINES: tuple[str, ...] = ("bing", "yahoo", "auto")
+BACKUP_ENGINE_TIMEOUT_SECS = 5
+UNAVAILABLE = "Web search is unavailable right now."
 
-    def run() -> list[dict]:
-        with DDGS() as ddgs:
-            return list(ddgs.text(query, max_results=max_results))
+EngineSearch = Callable[[str, str, int], list[dict]]
 
-    try:
-        results = await asyncio.to_thread(run)
-    except Exception as exc:
-        logger.error(f"DuckDuckGo search failed: {exc}")
-        return "Web search is unavailable right now."
+
+def _ddgs_engine_search(query: str, engine: str, max_results: int) -> list[dict]:
+    from ddgs import DDGS
+
+    with DDGS(timeout=BACKUP_ENGINE_TIMEOUT_SECS) as ddgs:
+        return list(ddgs.text(query, max_results=max_results, backend=engine))
+
+
+def backup_results(query: str, max_results: int, engine_search: EngineSearch) -> list[dict] | None:
+    """Results from the first engine that has any; [] when all answered empty, None when all failed."""
+    answered = False
+    for engine in BACKUP_ENGINES:
+        try:
+            results = engine_search(query, engine, max_results)
+        except Exception as exc:  # the library raises its own error for "no results" as well as for failures
+            if "no results" in str(exc).lower():
+                answered = True
+            else:
+                logger.warning(f"Backup search engine {engine} failed: {exc}")
+            continue
+        if results:
+            logger.info(f"Backup search answered by {engine}")
+            return results
+        answered = True
+    return [] if answered else None
+
+
+async def _ddg_fallback(query: str, max_results: int = 4, engine_search: EngineSearch | None = None) -> str:
+    if engine_search is None:
+        try:
+            import ddgs  # noqa: F401
+        except ImportError:
+            logger.error("Backup search library (ddgs) is not installed")
+            return UNAVAILABLE
+        engine_search = _ddgs_engine_search
+
+    results = await asyncio.to_thread(backup_results, query, max_results, engine_search)
+    if results is None:
+        logger.error("Every backup search engine failed")
+        return UNAVAILABLE
     if not results:
         return f"I found nothing useful about {query}."
     return " ".join(f"{r.get('title', '')}: {r.get('body', '')}" for r in results)
