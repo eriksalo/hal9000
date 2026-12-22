@@ -24,6 +24,16 @@ def _web_search_tool(model: str) -> dict:
     return {"type": "web_search_20260209" if modern else "web_search_20250305", "name": "web_search", "max_uses": 3}
 
 
+# The side model thinks before and after it searches, and that thinking counts against max_tokens.
+# 600 was spent before the answer was written, so every search came back empty.
+SEARCH_MAX_TOKENS = 3000
+MAX_CONTINUATIONS = 2
+
+
+def _answer_text(content: list) -> str:
+    return "".join(block.text for block in content if block.type == "text").strip()
+
+
 class WebSearcher:
     def __init__(self, client: anthropic.AsyncAnthropic, *, model: str = "claude-haiku-5-5"):
         self._client = client
@@ -31,24 +41,39 @@ class WebSearcher:
 
     async def search(self, query: str) -> str:
         try:
-            response = await self._client.messages.create(
-                model=self._model,
-                max_tokens=600,
-                system=SEARCH_SYSTEM,
-                messages=[{"role": "user", "content": query}],
-                tools=[_web_search_tool(self._model)],
-            )
-            if response.stop_reason == "refusal":
-                return "I was unable to research that."
-            text = " ".join(b.text for b in response.content if b.type == "text").strip()
+            text = await self._ask(query)
             if text:
                 return text
-            logger.warning("Web search returned no text; falling back to DuckDuckGo")
         except anthropic.APIConnectionError as exc:
             logger.warning(f"Web search connection error: {exc}")
         except anthropic.APIStatusError as exc:
             logger.warning(f"Web search API error {exc.status_code}: {exc.message}")
         return await _ddg_fallback(query)
+
+    async def _ask(self, query: str) -> str:
+        """The spoken answer, or "" when the model produced none."""
+        messages: list[dict] = [{"role": "user", "content": query}]
+        for _ in range(MAX_CONTINUATIONS + 1):
+            response = await self._client.messages.create(
+                model=self._model,
+                max_tokens=SEARCH_MAX_TOKENS,
+                system=SEARCH_SYSTEM,
+                messages=messages,
+                tools=[_web_search_tool(self._model)],
+            )
+            if response.stop_reason == "refusal":
+                return "I was unable to research that."
+            if response.stop_reason != "pause_turn":
+                break
+            # A long server-side search pauses the turn; hand the content back to let it finish.
+            messages = [messages[0], {"role": "assistant", "content": response.content}]
+        text = _answer_text(response.content)
+        if not text:
+            logger.warning(
+                f"Web search returned no text (stop_reason={response.stop_reason}, "
+                f"blocks={[block.type for block in response.content]}); falling back to DuckDuckGo"
+            )
+        return text
 
 
 async def _ddg_fallback(query: str, max_results: int = 4) -> str:
