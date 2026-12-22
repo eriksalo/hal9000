@@ -122,11 +122,11 @@ class Params:
 
     # Backplate: caps the shell back, tabs snap into a second groove.
     back_t: float = 1.6
-    vent_count: int = 5
+    vent_count: int = 5  # per end
     vent_len: float = 44.0
     vent_w: float = 2.0
     vent_pitch: float = 5.0
-    vent_top: float = 12.0  # top slot centre below the case top
+    vent_top: float = 12.0  # outermost slot centre in from the case end
     back_tab_z: float = 6.0  # groove centre, in from the shell's back edge
     usb_notch_w: float = 5.5  # cable slot in a side wall, closed by the backplate
     usb_notch_d: float = 5.0
@@ -435,9 +435,9 @@ def build_backplate(p: Params, d: Dims) -> cq.Workplane:
 
 
 def back_vents(p: Params, d: Dims) -> cq.Workplane:
-    """Horizontal slots near the top of the backplate, where warm air collects."""
-    y_top = d.length - p.vent_top
-    centres = [(0.0, y_top - index * p.vent_pitch) for index in range(p.vent_count)]
+    """Horizontal slots near the top and bottom of the backplate: cool air in low, warm air out high."""
+    offsets = [p.vent_top + index * p.vent_pitch for index in range(p.vent_count)]
+    centres = [(0.0, y) for offset in offsets for y in (offset, d.length - offset)]
     return cq.Workplane("XY").pushPoints(centres).slot2D(p.vent_len, p.vent_w).extrude(p.back_t)
 
 
