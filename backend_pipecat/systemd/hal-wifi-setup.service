@@ -1,0 +1,25 @@
+[Unit]
+Description=HAL 9000 Wi-Fi setup hotspot (opens "HAL 9000 Brain Setup" when the Pi has no network)
+After=NetworkManager.service
+Wants=NetworkManager.service
+
+[Service]
+Type=simple
+# Root: it drives NetworkManager and nftables. System python, standard library
+# only, so it does not need the venv, the internet or hal.service.
+User=root
+WorkingDirectory=/home/erik/hal9000/backend_pipecat
+Environment="PYTHONUNBUFFERED=1"
+Environment="PYTHONDONTWRITEBYTECODE=1"
+ExecStart=/usr/bin/python3 -m wifi_setup
+# However it ends, never leave the radio stuck in hotspot mode.
+ExecStopPost=-/usr/bin/nmcli connection down id hal-setup-ap
+ExecStopPost=-/usr/sbin/nft delete table ip hal_wifi_setup
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=hal-wifi-setup
+
+[Install]
+WantedBy=multi-user.target

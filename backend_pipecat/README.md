@@ -38,7 +38,8 @@ backend_pipecat/
 │  │                      semantic.py (mem0 OSS), extraction.py (Haiku reflection)
 │  └─ vision/             camera.py, faces.py, tracker.py, presence.py
 ├─ tests/                 pytest, runs anywhere (no hardware)
-├─ systemd/               hal.service, hal-piper.service
+├─ systemd/               hal.service, hal-piper.service, hal-wifi-setup.service
+├─ wifi_setup/            setup hotspot + captive page for a new Wi-Fi (stdlib only, runs as root)
 ├─ requirements.txt
 └─ .env.example
 ```
@@ -114,6 +115,40 @@ sudo cp systemd/hal.service systemd/hal-piper.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now hal-piper hal
 journalctl -fu hal
 ```
+
+## Wi-Fi at a new location
+
+Neither half of HAL needs a keyboard to get onto a new network. Each opens an **open** (no
+password) setup hotspot when it has no Wi-Fi, and one form sets up both.
+
+| Half | Hotspot | Page | Code |
+|------|---------|------|------|
+| Brain (the Pi) | `HAL 9000 Brain Setup` | `http://10.42.0.1/` | `wifi_setup/`, `systemd/hal-wifi-setup.service` |
+| Eye (ESP32 display) | `HAL 9000 Eye Setup` | `http://192.168.4.1/` | `esp32_display/src/wifi_setup.cpp` |
+
+1. Power HAL up. The eye shows a QR code within half a minute; the brain's hotspot appears after
+   about a minute and a half (boot, then 60 s without a network), and the QR code then switches to it.
+2. Scan the QR code (or join the hotspot by name). The setup page opens by itself.
+3. Pick the venue's network, type its password, press **Connect HAL**.
+
+Whichever half gets the form joins the network, then hops onto the other half's hotspot and posts
+the same form there, so both end up on the same network. The brain is the better one to use: it
+proves the password before passing it on. A wrong password brings the hotspot back.
+
+The brain's service only needs NetworkManager: no venv, no internet, no `hal.service`. New
+connections are saved with DNS pinned to 1.1.1.1 / 8.8.8.8. While its hotspot is unused it checks
+every three minutes whether a network it already knows has come back, and rejoins it.
+
+```bash
+sudo cp systemd/hal-wifi-setup.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now hal-wifi-setup
+journalctl -u hal-wifi-setup -f
+
+python3 -m wifi_setup --dry-run --force-ap   # serve the page on :8088, change nothing
+```
+
+Both hotspots are open and the page is plain HTTP, so the venue password crosses the air
+unencrypted for the few seconds of setup.
 
 ## Tuning
 

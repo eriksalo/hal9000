@@ -10,7 +10,7 @@
  * - The same stream over USB serial when plugged into the Pi (preferred: ~1 ms, no WiFi)
  * - Over-the-air firmware updates (ArduinoOTA, password in secrets.h)
  * - Looks at people: face position from the Pi drives a two-layer parallax gaze
- * - No WiFi? Opens a "hal9000" hotspot and shows a QR code for phone setup
+ * - No WiFi? Opens the open "HAL 9000 Eye Setup" hotspot and shows a QR code for phone setup
  * - Face display mode with red-filtered JPEG streaming from Pi
  */
 
@@ -394,7 +394,7 @@ void setup()
     lvgl_port_unlock();
 
     // Connect to WiFi: a known network (saved by the setup page, or secrets.h),
-    // otherwise the phone setup flow - "hal9000" hotspot + QR code on screen.
+    // otherwise the phone setup flow - open "HAL 9000 Eye Setup" hotspot + QR code on screen.
     Serial.println("Connecting to WiFi...");
     // Build with -DHAL_FORCE_WIFI_SETUP to exercise the setup screen on a working network.
 #ifdef HAL_FORCE_WIFI_SETUP
