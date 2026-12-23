@@ -54,7 +54,7 @@ DOME_DIA = 50.0
 @dataclass(frozen=True)
 class Params:
     scale: float = 0.70
-    depth: float = 20.0  # speaker needs 19.4, display stack ~18.5; 0.70 x 25 would be 17.5
+    depth: float = 23.0  # the tilted camera needs 22.5, speaker 19.6, display stack ~18.5; 0.70 x 25 would be 17.5
     trim: float = 2.5  # wall thickness as seen from the front
     ledge: float = 2.0  # walls thicken by this behind the panels; panels seat on the step
     recess: float = 1.0  # panels sit this far behind the shell front
@@ -108,9 +108,10 @@ class Params:
     # calipers before printing. Camera-local frame: x across, v up the board, w back
     # along the lens axis from the front of the lens barrel.
     cam_pos: float = 0.72  # lens centre, fraction of the way from the eye keep-out to the label
-    cam_tilt: float = 15.0  # degrees the lens looks up; the XIAO's top corner is 0.4 mm off the backplate at 15
-    cam_skin: float = 0.9  # barrel front sits this far behind the faceplate front
+    cam_tilt: float = 20.0  # degrees the lens looks up; sets the depth: the XIAO's top corner ends 0.4 mm off the backplate
+    cam_skin: float = 2.7  # barrel front sits this far behind the faceplate front; set back so the USB-C plug clears the faceplate
     cam_aperture_dia: float = 5.5  # takes the 5.3 lens tip; the barrel front stops on the step around it
+    cam_aperture_flare: float = 0.35  # the hole widens toward the front by this much radius per mm, to keep the view clear
     cam_barrel_dia: float = 6.6  # bore for the 6.3 barrel
     cam_barrel_len: float = 1.5
     cam_collar_dia: float = 8.4  # bore for the 7.9 collar behind the barrel
@@ -140,9 +141,9 @@ class Params:
     cam_strap_lip: float = 2.0  # lips reach this far forward over the XIAO's side edges
     cam_strap_lip_t: float = 1.2
     cam_screw_head: float = 1.3  # M2 pan head
-    cam_plug: tuple[float, float, float] = (15.0, 8.5, 36.0)  # relief for the USB-C plug: width, from, to below the lens
+    cam_plug: tuple[float, float, float] = (15.0, 8.5, 40.0)  # relief for the USB-C plug: width, from, to below the lens
     cam_plug_w: float = 7.3  # front of the plug, behind the barrel front
-    cam_plug_skin: float = 1.2  # faceplate left in front of the plug relief
+    cam_plug_skin: float = 1.0  # faceplate left in front of the plug relief
 
     speaker_w: float = 28.0
     speaker_h: float = 31.0
@@ -406,7 +407,11 @@ def camera_cuts(p: Params, d: Dims) -> cq.Workplane:
     """Lens aperture, stepped head pocket, flex relief, screw pilots and the USB-C plug relief."""
     inner = p.cam_head / 2 + p.cam_head_fit
     outer = inner + p.cam_boss_wall
-    cuts = cyl(p.cam_aperture_dia, 0, 0, -12.0, 0.0)
+    reach = 12.0
+    flare = cq.Solid.makeCone(
+        p.cam_aperture_dia / 2 + reach * p.cam_aperture_flare, p.cam_aperture_dia / 2, reach, cq.Vector(0, 0, -reach), cq.Vector(0, 0, 1)
+    )
+    cuts = cq.Workplane(obj=flare)
     cuts = cuts.union(cyl(p.cam_barrel_dia, 0, 0, 0.0, p.cam_barrel_len))
     cuts = cuts.union(cyl(p.cam_collar_dia, 0, 0, p.cam_barrel_len, p.cam_body_front))
     cuts = cuts.union(box(-inner, inner, -inner, inner, p.cam_body_front, p.cam_boss_top + 1.0))
