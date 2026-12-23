@@ -30,7 +30,7 @@ the path). The layout is `BED_LAYOUT` in `mini_case.py`.
 
 ## Assembly
 
-1. Screw the display into the holder: glass into the bore, USB-C at the notch, 3x M2x4 (no longer: the standoffs are short) through the
+1. Screw the display into the holder: glass into the bore, USB-C at the notch, 3x M2x4 (not M2x8: it would reach 6 mm into the standoffs) through the
    floor into the board's standoffs.
 2. Drop the dome into the faceplate from behind so its flange sits in the ring, then set the holder
    over it with USB-C pointing UP, away from the grill, and fix it with 3x M2x8 self-tapping into the
