@@ -1,6 +1,6 @@
 # Mini HAL case: handoff
 
-State as of 2026-12-23, commit `e2d56b7` on `main`. Everything below is in `mini_case/`.
+State as of 2026-12-23, after the strength pass (tabs, screw posts, speaker ribs, shorter camera clip bosses). Everything below is in `mini_case/`.
 Nothing has been printed yet; every fit is from CAD, not from measured parts.
 
 ## What this is
@@ -83,14 +83,18 @@ Check after every change:
 - **Camera numbers are from Seeed's STEP model**, not a measured board: 13.7 mm barrel front to XIAO
   back, 6.85 mm barrel front to the back of the flex plate, lens 6.95 mm off the board centre toward
   USB-C. Measure the real board before printing the faceplate.
+- **Camera clip bosses are 2.5 mm shorter than Seeed's model calls for** (`cam_clip_drop`, owner's request).
+  The two tall strap posts kept their height. Unverified against a real camera.
+- **Shell, faceplate, grill and backplate only fit as a set**: the snap grooves moved with the longer tabs.
+- **`Hal9000 mini.3mf` was updated by swapping meshes into the previous project**, without Bambu Studio;
+  it has not been test-sliced. Rebuild it with `--3mf` on the Windows PC.
 - **Dome hole has no clearance** (50.0 mm, as specified). `dome_hole_dia` opens it up.
 - **Display is mounted USB-C up**, so the firmware must rotate the image 180 degrees. Not done.
 - **Two cables** (display and camera) run down either side of the display, 6.3 mm free at the
   narrowest point, and share one 12.5 x 6.2 mm exit slot. Untested with real cables.
 - Snap-tab fits (0.6 mm bump, 0.2 mm clearance), the 4.0 mm insert holes and the mic sound path are
   untested.
-- `preview_stand*.png`, `preview_back.png`, `preview_speaker_mount.png` and `preview_eye_mount.png`
-  predate the eye move and the 23 mm depth; the front and camera previews are current.
+- `preview_stand*.png` and `preview_back.png` predate the eye move and the 23 mm depth; the others are current.
 
 ## Reference files (not in the repo)
 
