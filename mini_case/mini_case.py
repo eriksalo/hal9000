@@ -138,6 +138,8 @@ class Params:
     cam_clip_preload: float = 0.2  # the clip seats this far before the flex plate does
     cam_clip_drop: float = 2.5  # bosses this much shorter than Seeed's model says, to take up the play behind the lens
     cam_clip_t: float = 1.6
+    cam_clip_screw: float = 8.0  # M2 screw length; bolsters on the clip ends take up what the bosses cannot
+    cam_clip_bite: float = 4.4  # screw length in the boss; the pilot is 5.5 deep
     cam_clip_w: float = 4.4  # fits between the end of the expansion board and the USB-C shell
     cam_clip_spacing: float = 24.0  # clip screws, outside the 17.8 mm wide boards
     cam_clip_boss_dia: float = 7.0
@@ -470,10 +472,15 @@ def camera_cuts(p: Params, d: Dims) -> cq.Workplane:
     return cam_place(p, d, cuts).union(cam_place(p, d, plug).intersect(keep_skin))
 
 
-def build_camclip(p: Params) -> cq.Workplane:
-    """Strap across the back of the camera head: 2x M2x6 self-tapping into the faceplate bosses.
+def cam_clip_end_t(p: Params) -> float:
+    """Clip thickness under the screw heads, bolster included."""
+    return max(p.cam_clip_t, p.cam_clip_screw - p.cam_clip_bite)
 
-    Flat, printed as drawn. It presses the flex plate under the head, and with it
+
+def build_camclip(p: Params) -> cq.Workplane:
+    """Strap across the back of the camera head: 2x M2x8 self-tapping into the faceplate bosses.
+
+    Printed as drawn, flat side down and bolsters up; the bolsters face the back of the case. It presses the flex plate under the head, and with it
     the lens barrel, into the faceplate pocket, independent of the board strap.
     """
     length = p.cam_clip_spacing + p.cam_clip_end_dia
@@ -484,12 +491,14 @@ def build_camclip(p: Params) -> cq.Workplane:
         y0, y1 = sorted((side * p.cam_clip_w / 2, side * (p.cam_clip_w / 2 + trim)))
         clip = clip.cut(box(-waist, waist, y0, y1, 0, p.cam_clip_t))
     for side in (-1, 1):
-        clip = clip.cut(cyl(p.m2_clear, side * p.cam_clip_spacing / 2, 0, 0, p.cam_clip_t))
+        x = side * p.cam_clip_spacing / 2
+        clip = clip.union(cyl(p.cam_clip_end_dia, x, 0, 0, cam_clip_end_t(p)))
+        clip = clip.cut(cyl(p.m2_clear, x, 0, 0, cam_clip_end_t(p)))
     return clip
 
 
 def build_camcradle(p: Params) -> cq.Workplane:
-    """Strap across the back of the XIAO: 2x M2x6 self-tapping into the two tall faceplate posts.
+    """Strap across the back of the XIAO: 2x M2x8 self-tapping into the two tall faceplate posts.
 
     Printed plate-down, lips up. It presses the board stack toward the camera head;
     the two lips sit over the XIAO's side edges and stop it sliding or turning. It
