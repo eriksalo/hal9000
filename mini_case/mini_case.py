@@ -1,4 +1,4 @@
-"""Parametric mini HAL 9000 case: shell, faceplate, grill, display holder, camera cradle, backplate, stand.
+"""Parametric mini HAL 9000 case: shell, faceplate, grill, display holder, camera clip and strap, backplate, stand.
 
 Panels, holder and backplate are modelled in print orientation: visible face
 on the bed (z=0), +z toward the back of the case. The shell shares that frame but
@@ -33,8 +33,9 @@ FULL_FACE_OPENING = 267.4
 FULL_GRILL_OPENING = 64.7
 
 # Waveshare ESP32-S3-Touch-AMOLED-1.75, measured from the vendor model and
-# expressed relative to the display centre, seen from BEHIND, with the board
-# rotated so USB-C points down toward the grill. z values are distances behind
+# expressed relative to the display centre, seen from BEHIND, with USB-C at -y.
+# This is the holder's own frame; in the case the holder is turned half a turn so
+# USB-C points up, away from the grill (see eye_to_face). z values are distances behind
 # the front of the display glass.
 GLASS_DIA = 48.96
 STANDOFFS_XY: tuple[tuple[float, float], ...] = ((-14.70, 13.75), (-14.70, -13.75), (20.50, 0.0))
@@ -66,7 +67,9 @@ class Params:
     tab_bump: float = 0.6
     tab_bump_z: float = 6.0  # bump centre above the panel back
 
-    eye_pos: float = 0.40  # eye centre, fraction of faceplate length from the grill end
+    # Film prop: lens ring 96.4 mm across, its lower edge 98.4 mm above the bottom of the
+    # 346 mm frame, black plate 265 mm tall -> lens centre 0.26 of the way up the plate.
+    eye_pos: float = 0.26  # eye centre, fraction of faceplate length from the grill end
     eye_keepout: float = 31.0  # radius around the eye kept clear on the faceplate front
     dome_hole_dia: float = 50.0  # through the faceplate; the dome pokes through from behind
     flange_pocket_dia: float = 56.4  # inside of the ring that locates the dome flange
@@ -74,9 +77,12 @@ class Params:
     display_bore: float = 50.0  # holder bore for the 49 mm display glass
     holder_od: float = 55.6  # rim lands on the dome flange, inside the ring
     holder_preload: float = 0.2  # rim reaches the flange this much before the glass does
-    holder_ear_w: float = 9.0
+    holder_ear_w: float = 7.0
     holder_usb_z: float = 4.0  # USB plug notch starts this far behind the glass front
     post_radius: float = 31.0
+    # Holder frame, degrees from +x. Kept off the horizontal so a 6 mm cable passes between
+    # the holder and either side wall, and off the USB-C side (270).
+    post_angles: tuple[float, ...] = (90.0, 220.0, 320.0)
     post_dia: float = 6.0
     pilot_dia: float = 1.7  # M2 self-tapping into plastic
     m2_clear: float = 2.4
@@ -93,42 +99,50 @@ class Params:
     # Speaker: body sits against the grill back, side tabs bolt to posts.
     mic_port_dia: float = 2.0
     mic_port_radius: float = 34.0  # from the eye centre; the ring on the back ends at 29.8
-    # Camera: Seeed XIAO ESP32S3 Sense behind the faceplate, lens looking through a
-    # small hole between the eye and the label. The camera head sits in a pocket
-    # with the rest of the stack (expansion board, XIAO) behind it. A cradle caps the
-    # back of the XIAO, grips its four corners and bolts to two posts at the middle
-    # of the boards, which hang off-centre from the lens. A separate clip bolts
-    # across the back of the camera head and holds the lens in its pocket. Sizes are from
+    # Camera: Seeed XIAO ESP32S3 Sense behind the faceplate, looking through a small
+    # hole between the eye and the label, tilted to look up. The whole stack tilts
+    # with the lens: camera head in a stepped pocket, expansion board and XIAO behind
+    # it, USB-C end DOWN toward the eye. A clip bolts across the back of the camera
+    # head; a strap bolts across the back of the XIAO just above it. Sizes are from
     # Seeed's STEP model (ref/xiao_sense), not from a measured part: check them with
-    # calipers before printing. The XIAO goes in with its USB-C end toward the label.
-    cam_pos: float = 0.5  # lens centre, fraction of the way from the eye keep-out to the label
+    # calipers before printing. Camera-local frame: x across, v up the board, w back
+    # along the lens axis from the front of the lens barrel.
+    cam_pos: float = 0.72  # lens centre, fraction of the way from the eye keep-out to the label
+    cam_tilt: float = 15.0  # degrees the lens looks up; the XIAO's top corner is 0.4 mm off the backplate at 15
+    cam_skin: float = 0.9  # barrel front sits this far behind the faceplate front
+    cam_aperture_dia: float = 5.5  # takes the 5.3 lens tip; the barrel front stops on the step around it
+    cam_barrel_dia: float = 6.6  # bore for the 6.3 barrel
+    cam_barrel_len: float = 1.5
+    cam_collar_dia: float = 8.4  # bore for the 7.9 collar behind the barrel
+    cam_body_front: float = 3.2  # the 8 mm square body starts 3.4 behind the barrel front
     cam_head: float = 8.0  # camera head, square
     cam_head_fit: float = 0.3  # clearance per side in the pocket
-    cam_skin: float = 0.8  # faceplate left in front of the lens
-    cam_aperture_dia: float = 5.5  # takes the 5.3 lens tip (0.3 long); the 6.3 barrel front stops against the skin
-    cam_boss_h: float = 3.0  # locating walls behind the panel back; the 11 mm wide flex plate passes 1.5 behind them
+    cam_boss_top: float = 5.6  # pocket walls end here; the flex plate behind the head starts at 6.1
     cam_boss_wall: float = 1.6
-    cam_flex_w: float = 6.5  # slots in the boss for the flex, toward and away from the eye
-    cam_stack_h: float = 13.7  # barrel front (seated on the skin) to the back of the XIAO
-    cam_lens_up: float = 6.95  # lens above the middle of the XIAO, toward its USB-C end
-    cam_lens_side: float = 0.64  # lens off the XIAO's long centreline, toward +x
-    cam_post_spacing: float = 30.0  # cradle posts, either side of the 17.8 mm wide boards
-    cam_board_l: float = 21.0  # XIAO, long edge up the faceplate
-    cam_board_w: float = 17.8
-    cam_board_fit: float = 0.4  # clearance per side between the board and the cradle corners
-    cam_cradle_t: float = 1.2  # plate over the back of the XIAO; thin so it gives over a tall stack
-    cam_cradle_wall: float = 1.6
-    cam_cradle_grip: float = 3.0  # how far the corners reach forward past the back of the XIAO
-    cam_cradle_corner: float = 4.5  # leg length of each corner; the edges between stay open for USB and wires
-    cam_cradle_travel: float = 2.0  # the ear slots let the cradle sit this far up or down from nominal
-    cam_cradle_vent: tuple[float, float] = (10.0, 12.0)  # window in the plate, across x up
-    cam_screw_head: float = 1.3  # M2 pan head
+    cam_flex_relief: float = 5.0  # the wall on the USB-C side stops here, under the wide end of the flex plate
+    cam_fold_w: float = 6.8  # notch in the opposite wall for the flex fold, which starts 4.95 back
+    cam_fold_relief: float = 4.6
     cam_head_back: float = 6.85  # barrel front to the back of the flex plate under the head
+    cam_stack_h: float = 13.7  # barrel front to the back of the XIAO
+    cam_lens_up: float = 6.95  # lens off the middle of the XIAO, toward its USB-C end
+    cam_lens_side: float = 0.64  # middle of the XIAO off the lens, toward +x
+    cam_board_w: float = 17.8
+    cam_board_fit: float = 0.4  # clearance per side between the board and the strap lips
     cam_clip_preload: float = 0.2  # the clip seats this far before the flex plate does
     cam_clip_t: float = 1.6
     cam_clip_w: float = 4.4  # fits between the end of the expansion board and the USB-C shell
     cam_clip_spacing: float = 24.0  # clip screws, outside the 17.8 mm wide boards
     cam_clip_boss_dia: float = 5.0
+    cam_strap_up: float = 5.0  # strap centre above the lens, up the board
+    cam_strap_spacing: float = 29.2  # strap screws
+    cam_strap_w: float = 6.0
+    cam_strap_t: float = 1.2
+    cam_strap_lip: float = 2.0  # lips reach this far forward over the XIAO's side edges
+    cam_strap_lip_t: float = 1.2
+    cam_screw_head: float = 1.3  # M2 pan head
+    cam_plug: tuple[float, float, float] = (15.0, 8.5, 36.0)  # relief for the USB-C plug: width, from, to below the lens
+    cam_plug_w: float = 7.3  # front of the plug, behind the barrel front
+    cam_plug_skin: float = 1.2  # faceplate left in front of the plug relief
 
     speaker_w: float = 28.0
     speaker_h: float = 31.0
@@ -148,8 +162,10 @@ class Params:
     vent_pitch: float = 5.0
     vent_top: float = 12.0  # outermost slot centre in from the case end
     back_tab_z: float = 6.0  # groove centre, in from the shell's back edge
-    usb_notch_w: float = 5.5  # cable slot in a side wall, closed by the backplate
-    usb_notch_d: float = 5.0
+    usb_notch_w: float = 12.5  # cable slot in a side wall, closed by the backplate; two 6 mm cables side by side
+    usb_notch_d: float = 6.2
+    pass_w: float = 13.0  # wiring pass-through under the divider, against the cable-side wall
+    pass_d: float = 6.5
     usb_notch_y: float = 12.0  # slot centre above the case bottom
     usb_side: int = -1  # -1 = right-hand side seen from the front, +1 = left
 
@@ -264,8 +280,8 @@ def build_shell(p: Params, d: Dims) -> cq.Workplane:
     notch_y0 = p.usb_notch_y - p.usb_notch_w / 2
     shell = shell.cut(box(x_out, x_in, notch_y0, notch_y0 + p.usb_notch_w, p.depth - p.usb_notch_d, p.depth))
     # wiring pass-through under the divider on the cable side, for USB and speaker leads
-    pass_x = p.usb_side * 28.0
-    shell = shell.cut(box(pass_x - 5.0, pass_x + 5.0, d.grill_y1 - p.ledge, d.face_y0 + p.ledge, p.depth - 6.0, p.depth))
+    pass_x0, pass_x1 = sorted((p.usb_side * d.pocket_w / 2, p.usb_side * (d.pocket_w / 2 - p.pass_w)))
+    shell = shell.cut(box(pass_x0, pass_x1, d.grill_y1 - p.ledge, d.face_y0 + p.ledge, p.depth - p.pass_d, p.depth))
     return shell.union(speaker_mounts(p, d))
 
 
@@ -326,7 +342,13 @@ def panel_blank(p: Params, d: Dims, length: float, tab_ys: list[float]) -> cq.Wo
 
 
 def post_positions(p: Params) -> list[tuple[float, float]]:
-    return [(-p.post_radius, 0.0), (p.post_radius, 0.0), (0.0, p.post_radius)]
+    """Holder screw centres in the holder's frame (USB-C at -y)."""
+    return [(p.post_radius * math.cos(math.radians(a)), p.post_radius * math.sin(math.radians(a))) for a in p.post_angles]
+
+
+def eye_to_face(xy: tuple[float, float]) -> tuple[float, float]:
+    """Holder frame to faceplate, relative to the eye centre: the holder sits half a turn round, USB-C up."""
+    return (-xy[0], -xy[1])
 
 
 def mic_ports(p: Params) -> list[tuple[float, float]]:
@@ -341,64 +363,72 @@ def mic_ports(p: Params) -> list[tuple[float, float]]:
     return ports
 
 
-def cam_post_top(p: Params) -> float:
-    """Top of the cradle posts above the faceplate front: level with the back of the XIAO."""
-    return p.cam_skin + p.cam_stack_h
+def cam_place(p: Params, d: Dims, solid: cq.Workplane) -> cq.Workplane:
+    """Camera-local solid (x across, v up the board, w back along the lens axis) into the faceplate frame."""
+    return solid.rotate((0, 0, 0), (1, 0, 0), p.cam_tilt).translate((0, d.cam_y, p.cam_skin))
 
 
-def cam_board_centre(p: Params, d: Dims) -> tuple[float, float]:
-    """Middle of the XIAO on the faceplate: below the lens, USB-C end toward the label."""
-    return (-p.cam_lens_side, d.cam_y - p.cam_lens_up)
-
-
-def cam_post_positions(p: Params, d: Dims) -> list[tuple[float, float]]:
-    half = p.cam_post_spacing / 2
-    bx, by = cam_board_centre(p, d)
-    return [(bx - half, by), (bx + half, by)]
+def cam_depth(p: Params, v: float, w: float) -> float:
+    """Distance behind the faceplate front of a camera-local point."""
+    tilt = math.radians(p.cam_tilt)
+    return p.cam_skin + v * math.sin(tilt) + w * math.cos(tilt)
 
 
 def cam_clip_seat(p: Params) -> float:
-    """Top of the clip bosses above the faceplate front."""
-    return p.cam_skin + p.cam_head_back - p.cam_clip_preload
+    """Top of the clip bosses, camera-local w."""
+    return p.cam_head_back - p.cam_clip_preload
 
 
-def cam_clip_positions(p: Params, d: Dims) -> list[tuple[float, float]]:
+def cam_clip_positions(p: Params) -> list[tuple[float, float]]:
     half = p.cam_clip_spacing / 2
-    return [(-half, d.cam_y), (half, d.cam_y)]
+    return [(-half, 0.0), (half, 0.0)]
+
+
+def cam_strap_positions(p: Params) -> list[tuple[float, float]]:
+    half = p.cam_strap_spacing / 2
+    return [(-half, p.cam_strap_up), (half, p.cam_strap_up)]
 
 
 def camera_mount(p: Params, d: Dims) -> cq.Workplane:
-    """Boss that locates the camera head, and two posts for the cradle behind the boards."""
+    """Tilted pocket walls for the camera head, two clip bosses beside it and two strap posts above it."""
+    root = -12.0  # start in front of the faceplate; everything is trimmed to its back face below
     outer = p.cam_head / 2 + p.cam_head_fit + p.cam_boss_wall
-    mount = box(-outer, outer, d.cam_y - outer, d.cam_y + outer, p.panel_t, p.panel_t + p.cam_boss_h)
-    for px, py in cam_post_positions(p, d):
-        mount = mount.union(cyl(p.post_dia, px, py, p.panel_t, cam_post_top(p)))
-    for px, py in cam_clip_positions(p, d):
-        mount = mount.union(cyl(p.cam_clip_boss_dia, px, py, p.panel_t, cam_clip_seat(p)))
-    return mount
+    mount = box(-outer, outer, -outer, outer, root, p.cam_boss_top)
+    for x, v in cam_clip_positions(p):
+        mount = mount.union(cyl(p.cam_clip_boss_dia, x, v, root, cam_clip_seat(p)))
+    for x, v in cam_strap_positions(p):
+        mount = mount.union(cyl(p.post_dia, x, v, root, p.cam_stack_h))
+    behind_panel = box(-d.panel_w, d.panel_w, d.cam_y - 60.0, d.cam_y + 60.0, p.panel_t - 0.2, 60.0)
+    return cam_place(p, d, mount).intersect(behind_panel)
 
 
 def camera_cuts(p: Params, d: Dims) -> cq.Workplane:
-    """Lens aperture, head pocket, flex slots and screw pilots."""
+    """Lens aperture, stepped head pocket, flex relief, screw pilots and the USB-C plug relief."""
     inner = p.cam_head / 2 + p.cam_head_fit
     outer = inner + p.cam_boss_wall
-    boss_top = p.panel_t + p.cam_boss_h
-    aperture = cyl(p.cam_aperture_dia, 0, d.cam_y, 0, p.cam_skin)
-    cuts = aperture.union(box(-inner, inner, d.cam_y - inner, d.cam_y + inner, p.cam_skin, boss_top))
-    cuts = cuts.union(box(-p.cam_flex_w / 2, p.cam_flex_w / 2, d.cam_y - outer, d.cam_y + outer, p.panel_t, boss_top))
-    top = cam_post_top(p)
-    for px, py in cam_post_positions(p, d):
-        cuts = cuts.union(cyl(p.pilot_dia, px, py, top - 8.0, top))
-    for px, py in cam_clip_positions(p, d):
-        cuts = cuts.union(cyl(p.pilot_dia, px, py, 1.0, cam_clip_seat(p)))
-    return cuts
+    cuts = cyl(p.cam_aperture_dia, 0, 0, -12.0, 0.0)
+    cuts = cuts.union(cyl(p.cam_barrel_dia, 0, 0, 0.0, p.cam_barrel_len))
+    cuts = cuts.union(cyl(p.cam_collar_dia, 0, 0, p.cam_barrel_len, p.cam_body_front))
+    cuts = cuts.union(box(-inner, inner, -inner, inner, p.cam_body_front, p.cam_boss_top + 1.0))
+    cuts = cuts.union(box(-outer, outer, -outer, -inner, p.cam_flex_relief, p.cam_boss_top + 1.0))
+    fold = p.cam_fold_w / 2
+    cuts = cuts.union(box(-fold, fold, inner, outer, p.cam_fold_relief, p.cam_boss_top + 1.0))
+    seat = cam_clip_seat(p)
+    for x, v in cam_clip_positions(p):
+        cuts = cuts.union(cyl(p.pilot_dia, x, v, seat - 5.5, seat))
+    for x, v in cam_strap_positions(p):
+        cuts = cuts.union(cyl(p.pilot_dia, x, v, p.cam_stack_h - 8.0, p.cam_stack_h))
+    plug_w, plug_from, plug_to = p.cam_plug
+    plug = box(p.cam_lens_side - plug_w / 2, p.cam_lens_side + plug_w / 2, -plug_to, -plug_from, p.cam_plug_w, 40.0)
+    keep_skin = box(-d.panel_w, d.panel_w, d.cam_y - 80.0, d.cam_y + 80.0, p.cam_plug_skin, 80.0)
+    return cam_place(p, d, cuts).union(cam_place(p, d, plug).intersect(keep_skin))
 
 
 def build_camclip(p: Params) -> cq.Workplane:
     """Strap across the back of the camera head: 2x M2x6 self-tapping into the faceplate bosses.
 
     Flat, printed as drawn. It presses the flex plate under the head, and with it
-    the lens barrel, into the faceplate pocket, independent of the board cradle.
+    the lens barrel, into the faceplate pocket, independent of the board strap.
     """
     length = p.cam_clip_spacing + p.cam_clip_boss_dia
     clip = cq.Workplane("XY").slot2D(length, p.cam_clip_boss_dia).extrude(p.cam_clip_t)
@@ -413,32 +443,23 @@ def build_camclip(p: Params) -> cq.Workplane:
 
 
 def build_camcradle(p: Params) -> cq.Workplane:
-    """Cap over the back of the XIAO: 2x M2x6 self-tapping into the faceplate posts.
+    """Strap across the back of the XIAO: 2x M2x6 self-tapping into the two tall faceplate posts.
 
-    Printed plate-down. The plate presses the stack, and with it the lens, toward
-    the faceplate; four corner legs stop the boards sliding or turning. The ears
-    are slotted up-down for tolerance.
+    Printed plate-down, lips up. It presses the board stack toward the camera head;
+    the two lips sit over the XIAO's side edges and stop it sliding or turning. It
+    is turned over when fitted, so +x here is -x on the faceplate. Only this low
+    part of the board is capped: higher up the tilted board is too close to the backplate.
     """
-    t = p.cam_cradle_t
-    in_x, in_y = p.cam_board_w / 2 + p.cam_board_fit, p.cam_board_l / 2 + p.cam_board_fit
-    out_x, out_y = in_x + p.cam_cradle_wall, in_y + p.cam_cradle_wall
-    half_post = p.cam_post_spacing / 2
-    slot_half = p.cam_cradle_travel + p.m2_clear / 2
-    ear_x, ear_y = half_post + 4.0, slot_half + 2.0
-    cradle = box(-out_x, out_x, -out_y, out_y, 0, t).union(box(-ear_x, ear_x, -ear_y, ear_y, 0, t))
-    cradle = cradle.edges("|Z").fillet(1.5)
-    top = t + p.cam_cradle_grip
-    legs = box(-out_x, out_x, -out_y, out_y, t, top).cut(box(-in_x, in_x, -in_y, in_y, t, top))
-    c = p.cam_cradle_corner
-    legs = legs.cut(box(-out_x + c, out_x - c, -out_y, out_y, t, top))
-    legs = legs.cut(box(-out_x, out_x, -out_y + c, out_y - c, t, top))
-    cradle = cradle.union(legs)
-    vent_x, vent_y = p.cam_cradle_vent
-    cradle = cradle.cut(box(-vent_x / 2, vent_x / 2, -vent_y / 2, vent_y / 2, 0, t))
+    t = p.cam_strap_t
+    length = p.cam_strap_spacing + p.post_dia
+    strap = cq.Workplane("XY").slot2D(length, p.cam_strap_w).extrude(t)
+    half_board = p.cam_board_w / 2 + p.cam_board_fit
     for side in (-1, 1):
-        slot = cq.Workplane("XY").slot2D(2 * slot_half, p.m2_clear, 90).extrude(t).translate((side * half_post, 0, 0))
-        cradle = cradle.cut(slot)
-    return cradle
+        x0, x1 = sorted((-p.cam_lens_side + side * half_board, -p.cam_lens_side + side * (half_board + p.cam_strap_lip_t)))
+        strap = strap.union(box(x0, x1, -p.cam_strap_w / 2, p.cam_strap_w / 2, t, t + p.cam_strap_lip))
+    for side in (-1, 1):
+        strap = strap.cut(cyl(p.m2_clear, side * p.cam_strap_spacing / 2, 0, 0, t))
+    return strap
 
 
 def build_faceplate(p: Params, d: Dims) -> cq.Workplane:
@@ -448,13 +469,14 @@ def build_faceplate(p: Params, d: Dims) -> cq.Workplane:
     ring_top = p.panel_t + DOME_FLANGE_T
     plate = plate.union(cyl(p.flange_pocket_dia + 2 * p.ring_wall, 0, ey, p.panel_t, ring_top))
     post_top = d.clamp_z - 0.3  # the holder's rim meets the flange before its ears meet the posts
-    for px, py in post_positions(p):
+    face_posts = [eye_to_face(xy) for xy in post_positions(p)]
+    for px, py in face_posts:
         plate = plate.union(cyl(p.post_dia, px, ey + py, p.panel_t, post_top))
     plate = plate.cut(cyl(p.dome_hole_dia, 0, ey, 0, p.panel_t))
     plate = plate.cut(cyl(p.flange_pocket_dia, 0, ey, p.panel_t, ring_top))
-    for px, py in post_positions(p):
+    for px, py in face_posts:
         plate = plate.cut(cyl(p.pilot_dia, px, ey + py, post_top - 8.0, post_top))
-    for mx, my in mic_ports(p):
+    for mx, my in map(eye_to_face, mic_ports(p)):
         plate = plate.cut(cyl(p.mic_port_dia, mx, ey + my, 0, p.panel_t))
     plate = plate.union(camera_mount(p, d)).cut(camera_cuts(p, d))
     label_w, label_h = p.label_full_w * p.scale, p.label_full_h * p.scale
@@ -588,12 +610,12 @@ def build_assembly(p: Params, d: Dims, parts: dict[str, cq.Workplane]) -> dict[s
         "shell": parts["shell"],
         "faceplate": parts["faceplate"].translate(face_origin),
         "grill": parts["grill"].translate((0, d.grill_y0 + p.fit, p.recess)),
-        "holder": parts["holder"].translate((eye[0], eye[1], p.recess + d.glass_z)),
-        # plate behind the XIAO, corner legs pointing forward
-        "camcradle": parts["camcradle"]
-        .rotate((0, 0, 0), (0, 1, 0), 180)
-        .translate((-p.cam_lens_side, face_origin[1] + d.cam_y - p.cam_lens_up, p.recess + cam_post_top(p) + p.cam_cradle_t)),
-        "camclip": parts["camclip"].translate((0, face_origin[1] + d.cam_y, p.recess + cam_clip_seat(p))),
+        "holder": parts["holder"].rotate((0, 0, 0), (0, 0, 1), 180).translate((eye[0], eye[1], p.recess + d.glass_z)),
+        # strap behind the XIAO, lips pointing forward
+        "camcradle": cam_place(
+            p, d, parts["camcradle"].rotate((0, 0, 0), (0, 1, 0), 180).translate((0, p.cam_strap_up, p.cam_stack_h + p.cam_strap_t))
+        ).translate(face_origin),
+        "camclip": cam_place(p, d, parts["camclip"].translate((0, 0, cam_clip_seat(p)))).translate(face_origin),
         "backplate": parts["backplate"].rotate((0, 0, 0), (0, 1, 0), 180).translate((0, 0, p.depth + p.back_t)),
     }
 
@@ -608,10 +630,14 @@ def report(p: Params, d: Dims) -> None:
     log.info(f"eye stack  holder back {stack:.1f} mm behind shell front (depth {p.depth:.1f})")
     if stack + 1.6 > p.depth:
         log.warning("holder screw heads will stand proud of the shell back; increase --depth")
-    cam_back = p.recess + cam_post_top(p) + p.cam_cradle_t + p.cam_screw_head
-    log.info(f"camera     lens {d.cam_y:.1f} up the faceplate ({d.cam_y - d.eye_y:.1f} above the eye), screw heads {cam_back:.1f} mm behind shell front")
-    if cam_back > p.depth:
-        log.warning("camera cradle screws will touch the backplate; reduce cam_stack_h or increase --depth")
+    board_top = p.recess + cam_depth(p, p.cam_lens_up + 10.5, p.cam_stack_h)
+    strap_back = p.recess + cam_depth(p, p.cam_strap_up + 1.9, p.cam_stack_h + p.cam_strap_t + p.cam_screw_head)
+    log.info(
+        f"camera     lens {d.cam_y:.1f} up the faceplate ({d.cam_y - d.eye_y:.1f} above the eye), looks up {p.cam_tilt:.0f} deg; "
+        f"XIAO top corner {board_top:.1f}, strap screw heads {strap_back:.1f} mm behind shell front"
+    )
+    if max(board_top, strap_back) > p.depth - 0.2:
+        log.warning("camera stack will touch the backplate; reduce cam_tilt or increase --depth")
     speaker_back = p.recess + p.panel_t + p.speaker_gap + p.speaker_d
     rib_z0, rib_z1 = p.recess + p.panel_t + p.speaker_rib_gap, speaker_tab_front_z(p)
     log.info(f"speaker    back {speaker_back:.1f} mm behind shell front, ribs z {rib_z0:.1f}..{rib_z1:.1f} ({rib_z1 - rib_z0:.1f} thick)")
