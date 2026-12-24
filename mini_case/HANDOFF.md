@@ -91,7 +91,7 @@ Check after every change:
 - **`Hal9000 mini.3mf` was updated by swapping meshes into the previous project**, without Bambu Studio;
   it has not been test-sliced. Rebuild it with `--3mf` on the Windows PC.
 - **`Hal9000 mini - 3 plates.3mf` is the one to print**: the current meshes, eye ring included, in the owner's three-plate layout and
-  filaments, test-sliced on 2026-12-23 (all plates return code 0, no warnings); the ring and faceplate meshes were swapped after that, when the pegs went. Tree supports are on: with them off
+  filaments, test-sliced on 2026-12-24 (all plates return code 0, no warnings). Tree supports are on: with them off
   Bambu Studio warns of floating cantilevers on the shell and holder.
 - **Dome hole has no clearance** (50.0 mm, as specified). `dome_hole_dia` opens it up.
 - **Display is mounted USB-C up**, so the firmware must rotate the image 180 degrees. Not done.
