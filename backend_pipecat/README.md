@@ -245,7 +245,7 @@ docker compose --profile tunnel up -d     # adds cloudflared once TUNNEL_TOKEN i
   `hal/device/eye_link.py`), so the dashboard's Eye buttons work outside conversations. HAL
   tells it when a face is in view; the mini hears the wake word itself and turns its screen off after
   `EYE_BLANK_SECS` (300; 0 = never) with neither. A face, the wake word or a dashboard click
-  turns it back on at full brightness (firmware 2.8.0; 2.7 woke to any sound).
+  turns it back on at full brightness (firmware 2.9.0; before that any sound woke it).
 
 ## Legacy
 
