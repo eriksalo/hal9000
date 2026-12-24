@@ -78,8 +78,9 @@ class Params:
     dome_hole_dia: float = 50.0  # through the faceplate; the dome pokes through from behind
     flange_pocket_dia: float = 56.4  # inside of the ring that locates the dome flange
     ring_wall: float = 1.6  # ring on the faceplate back, as tall as the flange is thick
-    # Silver ring on the faceplate front, black plate showing between it and the dome as on the prop.
-    eye_ring_full_dia: float = 96.4  # on the full-size prop; scaled with the case
+    # Silver ring on the faceplate front, close around the dome; it hides the edge of the dome hole.
+    dome_front_dia: float = 49.0  # dome where it leaves the faceplate, measured by the owner
+    eye_ring_fit: float = 0.2  # gap per side between ring and dome
     eye_ring_w: float = 3.0
     eye_ring_t: float = 2.5  # stands this far proud of the faceplate, 1.5 proud of the shell
     eye_ring_chamfer: float = 0.6
@@ -109,7 +110,7 @@ class Params:
 
     # Speaker: body sits against the grill back, side tabs bolt to posts.
     mic_port_dia: float = 2.0
-    mic_port_radius: float = 36.0  # from the eye centre; just outside the silver ring
+    mic_port_radius: float = 36.0  # from the eye centre; clear of the silver ring
     # Camera: Seeed XIAO ESP32S3 Sense behind the faceplate, looking through a small
     # hole between the eye and the label, tilted to look up. The whole stack tilts
     # with the lens: camera head in a stepped pocket, expansion board and XIAO behind
@@ -523,7 +524,8 @@ def build_camcradle(p: Params) -> cq.Workplane:
 
 
 def eye_ring_dia(p: Params) -> float:
-    return p.eye_ring_full_dia * p.scale
+    """Outside diameter; the inside follows the dome."""
+    return p.dome_front_dia + 2 * (p.eye_ring_fit + p.eye_ring_w)
 
 
 def build_eyering(p: Params) -> cq.Workplane:
