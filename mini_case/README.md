@@ -30,6 +30,8 @@ No supports.
 two-plate `Hal9000 mini.3mf` predates the eye ring and the upright stand; its mic holes would sit partly under the ring.
 The stand carries its own 100% infill and 3 walls in the three-plate file; `--3mf` does not set that.
 
+`out/Hal9000 mini - shell and base.3mf` has only the shell and the stand on one silver plate, with the same settings.
+
 Rebuild the two-plate one with `python mini_case.py --3mf` (needs Bambu Studio installed; `--bambu-studio` sets
 the path). The layout is `BED_LAYOUT` in `mini_case.py`.
 
