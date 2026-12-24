@@ -173,6 +173,16 @@ class Params:
     speaker_rib_gap: float = 0.5  # rib front to grill back
     speaker_gap: float = 0.2  # speaker front to grill back
 
+    # Two M3 socket head bolts come up through the stand into heat-set inserts in the shell's
+    # bottom wall, at the speaker ribs, where the wall, rib and gusset are one thick block.
+    base_bolt_x: float = 19.0
+    base_bolt_z: float = 11.0  # behind the shell front
+    base_insert_dia: float = 4.0  # hole for an M3 heat-set insert (OD 4.6 to 5, up to 5.7 long)
+    base_insert_depth: float = 10.0  # deeper than the insert, so an M3x12 still does not bottom out
+    base_bolt_clear: float = 3.4
+    base_head_dia: float = 6.2  # recess for the 5.5 x 3.0 head
+    base_head_depth: float = 3.4
+
     # Backplate: caps the shell back, tabs snap into a second groove.
     back_t: float = 1.6
     vent_count: int = 5  # per end
@@ -194,7 +204,7 @@ class Params:
     stand_w: float = 110.0
     stand_l: float = 110.0  # front to back, centred on the case's own weight
     stand_mid: float = 13.0  # base centre behind the case front, under the combined weight
-    stand_t: float = 7.0
+    stand_t: float = 8.0  # leaves 2.6 mm between the bolt heads and the case
     stand_corner: float = 12.0  # base corner radius
     stand_bevel: float = 2.0
     stand_recess: float = 2.0  # how deep the case bottom sits in the base, below the grill
@@ -309,7 +319,11 @@ def build_shell(p: Params, d: Dims) -> cq.Workplane:
     # wiring pass-through under the divider on the cable side, for USB and speaker leads
     pass_x0, pass_x1 = sorted((p.usb_side * d.pocket_w / 2, p.usb_side * (d.pocket_w / 2 - p.pass_w)))
     shell = shell.cut(box(pass_x0, pass_x1, d.grill_y1 - p.ledge, d.face_y0 + p.ledge, p.depth - p.pass_d, p.depth))
-    return shell.union(speaker_mounts(p, d))
+    shell = shell.union(speaker_mounts(p, d))
+    for x, z in base_bolts(p):
+        insert = cq.Workplane("XZ").center(x, z).circle(p.base_insert_dia / 2).extrude(-p.base_insert_depth)
+        shell = shell.cut(insert)
+    return shell
 
 
 def speaker_tab_front_z(p: Params) -> float:
@@ -663,7 +677,20 @@ def build_stand(p: Params, d: Dims) -> cq.Workplane:
     rail = rail.cut(box(0, inner, front, 100.0, 0, top))
 
     half = fin.union(rail)
-    return base.union(half).union(half.mirror("YZ"))
+    stand = base.union(half).union(half.mirror("YZ"))
+    for x, y in base_bolts(p):
+        stand = stand.cut(cyl(p.base_head_dia, x, y, 0, p.base_head_depth)).cut(cyl(p.base_bolt_clear, x, y, 0, p.stand_t))
+        # two bridged 0.2 mm layers, so the recess prints face down without support
+        head, hole = p.base_head_dia / 2, p.base_bolt_clear / 2
+        bridge = box(x - head, x + head, y - hole, y + hole, 0, p.base_head_depth + 0.2)
+        stand = stand.cut(bridge.intersect(cyl(p.base_head_dia, x, y, 0, p.stand_t)))
+        stand = stand.cut(box(x - hole, x + hole, y - hole, y + hole, 0, p.base_head_depth + 0.4))
+    return stand
+
+
+def base_bolts(p: Params) -> list[tuple[float, float]]:
+    """Bolt centres: across, and behind the case front (the stand's x and y, the shell's x and z)."""
+    return [(-p.base_bolt_x, p.base_bolt_z), (p.base_bolt_x, p.base_bolt_z)]
 
 
 def stand_seat_z(p: Params) -> float:
