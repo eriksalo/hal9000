@@ -241,6 +241,7 @@ class HALToolbox:
             query,
             after=str(params.arguments.get("after") or ""),
             before=str(params.arguments.get("before") or ""),
+            limit=5 if query else 30,  # a list of days should be complete, or HAL draws wrong conclusions from it
         )
         facts = self.store.load_profile(self.person_name).get("facts", [])
         recent = [c.get("summary") for c in self.store.recent_conversations(self.person_name, limit=3) if c.get("summary")]
