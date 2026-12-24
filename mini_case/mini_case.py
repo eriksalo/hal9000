@@ -83,9 +83,6 @@ class Params:
     eye_ring_w: float = 3.0
     eye_ring_t: float = 2.5  # stands this far proud of the faceplate, 1.5 proud of the shell
     eye_ring_chamfer: float = 0.6
-    eye_ring_pegs: tuple[float, ...] = (90.0, 210.0, 330.0)  # degrees; clear of the holder posts and mic holes
-    eye_ring_peg_dia: float = 2.4
-    eye_ring_peg_fit: float = 0.2  # on the diameter
     display_bore: float = 50.0  # holder bore for the 49 mm display glass
     holder_od: float = 55.6  # rim lands on the dome flange, inside the ring
     holder_preload: float = 0.2  # rim reaches the flange this much before the glass does
@@ -529,20 +526,11 @@ def eye_ring_dia(p: Params) -> float:
     return p.eye_ring_full_dia * p.scale
 
 
-def eye_ring_peg_positions(p: Params) -> list[tuple[float, float]]:
-    """Peg centres relative to the eye centre, in the middle of the ring's width."""
-    radius = (eye_ring_dia(p) - p.eye_ring_w) / 2
-    return [(radius * math.cos(math.radians(a)), radius * math.sin(math.radians(a))) for a in p.eye_ring_pegs]
-
-
 def build_eyering(p: Params) -> cq.Workplane:
-    """Trim ring around the eye. Visible face down at z=0; pegs glue into the faceplate from the front."""
+    """Trim ring around the eye. Visible face down at z=0; the flat back glues to the faceplate front."""
     outer = eye_ring_dia(p)
     ring = cq.Workplane("XY").circle(outer / 2).circle(outer / 2 - p.eye_ring_w).extrude(p.eye_ring_t)
-    ring = ring.faces("<Z").edges().chamfer(p.eye_ring_chamfer)
-    for x, y in eye_ring_peg_positions(p):
-        ring = ring.union(cyl(p.eye_ring_peg_dia, x, y, p.eye_ring_t - 0.5, p.eye_ring_t + p.panel_t - 0.2))
-    return ring
+    return ring.faces("<Z").edges().chamfer(p.eye_ring_chamfer)
 
 
 def build_faceplate(p: Params, d: Dims) -> cq.Workplane:
@@ -561,8 +549,6 @@ def build_faceplate(p: Params, d: Dims) -> cq.Workplane:
         plate = plate.cut(cyl(p.pilot_dia, px, ey + py, post_top - 8.0, post_top))
     for mx, my in map(eye_to_face, mic_ports(p)):
         plate = plate.cut(cyl(p.mic_port_dia, mx, ey + my, 0, p.panel_t))
-    for x, y in eye_ring_peg_positions(p):
-        plate = plate.cut(cyl(p.eye_ring_peg_dia + p.eye_ring_peg_fit, x, ey + y, 0, p.panel_t))
     plate = plate.union(camera_mount(p, d)).cut(camera_cuts(p, d))
     label_w, label_h = p.label_full_w * p.scale, p.label_full_h * p.scale
     margin = label_margin(p, d.panel_w)
