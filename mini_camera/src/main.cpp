@@ -7,6 +7,10 @@
 //     Device-Id: <MAC>
 //   200 {"interval_ms": N}     how long to wait before the next frame
 //
+// If the camera does not start, the same POST goes out with an empty body and an
+// X-Camera-Error header, so the dashboard can say why there is no picture, and
+// the start is retried.
+//
 // The brain sets the pace: about one frame a second when the room is empty,
 // faster while someone is in view or HAL is talking. That keeps the board cool
 // inside the case.
@@ -48,7 +52,12 @@ static WiFiClient plain_client;
 static WiFiClientSecure secure_client;
 static HTTPClient http;
 
+static const uint32_t CAMERA_RETRY_MS = 10000;
+
 static bool camera_ok = false;
+static bool updating = false;
+static String camera_problem;
+static uint32_t last_camera_try_ms = 0;
 static bool url_usable = true;
 static uint32_t interval_ms = DEFAULT_INTERVAL_MS;
 static uint32_t last_post_ms = 0;
@@ -87,11 +96,14 @@ static bool init_camera() {
   config.grab_mode = CAMERA_GRAB_LATEST;  // never send a frame that sat in the queue
 
   if (!psramFound()) {
+    camera_problem = "The camera board found no PSRAM. Check memory_type in platformio.ini.";
     Serial.println("camera: no PSRAM found; check board_build.arduino.memory_type");
     return false;
   }
   esp_err_t err = esp_camera_init(&config);
   if (err != ESP_OK) {
+    camera_problem = "The camera sensor did not start (" + String(esp_err_to_name(err)) +
+                     "). Check that the ribbon and the Sense board are fully seated.";
     Serial.printf("camera: init failed 0x%x (is the camera board seated?)\n", err);
     return false;
   }
@@ -102,6 +114,7 @@ static bool init_camera() {
     sensor->set_brightness(sensor, 1);
     sensor->set_saturation(sensor, -2);
   }
+  camera_problem = "";
   Serial.printf("camera: ready (sensor 0x%x)\n", sensor ? sensor->id.PID : 0);
   return true;
 }
@@ -128,6 +141,7 @@ static void start_ota() {
   ArduinoOTA.setPassword(OTA_PASSWORD);
   ArduinoOTA.onStart([]() {
     // The camera and the updater both want the flash and PSRAM; stop capturing.
+    updating = true;
     if (camera_ok) {
       esp_camera_deinit();
       camera_ok = false;
@@ -156,18 +170,17 @@ static uint32_t backoff_ms() {
   return min(wait, MAX_BACKOFF_MS);
 }
 
+// Send one frame, or, when there is none to send, the reason.
 static void post_frame() {
-  camera_fb_t *frame = esp_camera_fb_get();
-  if (!frame) {
-    failures++;
-    interval_ms = backoff_ms();
+  camera_fb_t *frame = camera_ok ? esp_camera_fb_get() : nullptr;
+  if (camera_ok && !frame) {
+    camera_problem = "The camera started but returned no image.";
     Serial.println("camera: capture failed");
-    return;
   }
 
   bool begun = is_https() ? http.begin(secure_client, HAL_CAMERA_URL) : http.begin(plain_client, HAL_CAMERA_URL);
   if (!begun) {
-    esp_camera_fb_return(frame);
+    if (frame) esp_camera_fb_return(frame);
     url_usable = false;
     Serial.println("post: HAL_CAMERA_URL is not a usable URL; not sending");
     return;
@@ -176,9 +189,15 @@ static void post_frame() {
   http.setTimeout(HTTP_TIMEOUT_MS);
   http.addHeader("Authorization", String("Bearer ") + HAL_DEVICE_TOKEN);
   http.addHeader("Device-Id", device_id);
-  http.addHeader("Content-Type", "image/jpeg");
-  int status = http.POST(frame->buf, frame->len);
-  esp_camera_fb_return(frame);
+  int status;
+  if (frame) {
+    http.addHeader("Content-Type", "image/jpeg");
+    status = http.POST(frame->buf, frame->len);
+    esp_camera_fb_return(frame);
+  } else {
+    http.addHeader("X-Camera-Error", camera_problem);
+    status = http.POST((uint8_t *)nullptr, 0);
+  }
 
   if (status == 200) {
     uint32_t wanted = parse_interval_ms(http.getString());
@@ -213,6 +232,7 @@ void setup() {
   }
 
   camera_ok = init_camera();
+  last_camera_try_ms = millis();
   start_wifi();
   start_ota();
 }
@@ -236,7 +256,11 @@ void loop() {
   }
 
   ArduinoOTA.handle();
-  if (camera_ok && url_usable && now - last_post_ms >= interval_ms) {
+  if (!camera_ok && !updating && now - last_camera_try_ms >= CAMERA_RETRY_MS) {
+    camera_ok = init_camera();
+    last_camera_try_ms = millis();
+  }
+  if (!updating && url_usable && now - last_post_ms >= interval_ms) {
     last_post_ms = now;
     post_frame();
   }

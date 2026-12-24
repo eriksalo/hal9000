@@ -181,21 +181,37 @@ def eye_message(payload: dict[str, Any]) -> dict[str, Any]:
 # WiFi setup page) and saves what it gets back. See xiaozhi-esp32 docs/ota.md.
 
 
-def _ota_common(*, now_ms: int, timezone_offset_mins: int, firmware_version: str) -> dict[str, Any]:
+def _ota_common(
+    *, now_ms: int, timezone_offset_mins: int, firmware_version: str, firmware_url: str = ""
+) -> dict[str, Any]:
     return {
         "server_time": {"timestamp": now_ms, "timezone_offset": timezone_offset_mins},
-        # Same version and no URL: nothing to update.
-        "firmware": {"version": firmware_version, "url": ""},
+        # The running version and no URL: nothing to update.
+        "firmware": {"version": firmware_version, "url": firmware_url},
     }
 
 
 def ota_config(
-    *, websocket_url: str, token: str, now_ms: int, timezone_offset_mins: int, firmware_version: str
+    *,
+    websocket_url: str,
+    token: str,
+    now_ms: int,
+    timezone_offset_mins: int,
+    firmware_version: str,
+    firmware_url: str = "",
 ) -> dict[str, Any]:
-    """For an approved device: where to connect and the token to present."""
+    """For an approved device: where to connect, the token to present, and any update.
+
+    With ``firmware_url`` set, ``firmware_version`` is the version found there.
+    """
     return {
         "websocket": {"url": websocket_url, "token": token},
-        **_ota_common(now_ms=now_ms, timezone_offset_mins=timezone_offset_mins, firmware_version=firmware_version),
+        **_ota_common(
+            now_ms=now_ms,
+            timezone_offset_mins=timezone_offset_mins,
+            firmware_version=firmware_version,
+            firmware_url=firmware_url,
+        ),
     }
 
 

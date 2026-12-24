@@ -45,12 +45,15 @@ async def main() -> None:
     await ctx.start()
     server = await start_status_server(ctx, config.server.host, config.server.status_port)
     device_server = None
+    device_watch = None
     if config.server.device_token:
         from hal.device.registry import DeviceRegistry
+        from hal.device.reachability import watch_devices
         from hal.device.server import start_device_server
 
         ctx.devices = DeviceRegistry(config.memory.base_dir / "devices.json", preapproved=config.server.device_ids)
         device_server = await start_device_server(ctx, config.server.host, config.server.device_port)
+        device_watch = asyncio.create_task(watch_devices(ctx.devices), name="hal-device-watch")
     else:
         logger.warning("DEVICE_TOKEN is not set; the device endpoint is not being served")
         if ctx.camera is not None:
@@ -68,6 +71,8 @@ async def main() -> None:
     try:
         await stop.wait()
     finally:
+        if device_watch:
+            device_watch.cancel()
         await ctx.stop()
         if device_server:
             await device_server.cleanup()

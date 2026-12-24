@@ -41,6 +41,10 @@ class DeviceRegistry:
         self._path = path
         self._approved: dict[str, dict] = {}
         self._pending: dict[str, Pairing] = {}
+        # Live state for the dashboard; not saved.
+        self._last_seen: dict[str, float] = {}
+        self._online: dict[str, bool] = {}
+        self._talking: set[str] = set()
         self._load()
         for device_id in preapproved:
             self._approved.setdefault(normalize_device_id(device_id), {"approved_at": None, "board": ""})
@@ -71,7 +75,41 @@ class DeviceRegistry:
         return normalize_device_id(device_id) in self._approved
 
     def approved(self) -> list[dict]:
-        return [{"device_id": device_id, **info} for device_id, info in sorted(self._approved.items())]
+        return [
+            {
+                "device_id": device_id,
+                **info,
+                "online": device_id in self._talking or self._online.get(device_id),
+                "in_conversation": device_id in self._talking,
+                "last_seen": self._last_seen.get(device_id),
+            }
+            for device_id, info in sorted(self._approved.items())
+        ]
+
+    # ---- live state ----------------------------------------------------------------
+
+    def note_seen(self, device_id: str | None, *, ip: str | None = None, firmware: str | None = None) -> None:
+        """An approved device just contacted HAL. Its address and firmware are remembered."""
+        device_id = normalize_device_id(device_id)
+        info = self._approved.get(device_id)
+        if info is None:
+            return
+        self._last_seen[device_id] = time.time()
+        self._online[device_id] = True
+        changes = {k: v for k, v in (("ip", ip), ("firmware", firmware)) if v and info.get(k) != v}
+        if changes:
+            info.update(changes)
+            self._save()
+
+    def set_online(self, device_id: str, online: bool) -> None:
+        self._online[normalize_device_id(device_id)] = online
+
+    def set_talking(self, device_id: str, talking: bool) -> None:
+        device_id = normalize_device_id(device_id)
+        if talking:
+            self._talking.add(device_id)
+        else:
+            self._talking.discard(device_id)
 
     def pending(self, now: float | None = None) -> list[dict]:
         """Devices waiting to be paired. Codes are not included: read them off the device."""
