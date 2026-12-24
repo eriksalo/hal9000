@@ -6,6 +6,7 @@ to ``LLMContext(tools=...)`` registers them with the LLM service automatically.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 
 from loguru import logger
@@ -72,10 +73,20 @@ class HALToolbox:
             FunctionSchema(
                 name="recall_memories",
                 description=(
-                    f"Search everything you remember about {self.person_name} from earlier conversations. "
-                    "Use when they reference something from the past or you want to follow up on an earlier topic."
+                    f"Search every conversation you have ever had with {self.person_name}, back to the first, and what "
+                    "you know about them. Use it when they mention something from the past, ask what was said or "
+                    "when, or you want to follow up on an earlier topic. Never say you do not remember before trying it; "
+                    "if nothing matches, try once more with other words."
                 ),
-                properties={"query": {"type": "string", "description": "What you are trying to remember."}},
+                properties={
+                    "query": {
+                        "type": "string",
+                        "description": "Key words likely to have been said, e.g. 'Nuggets Lakers game'. "
+                        "Empty to list the conversations between the dates.",
+                    },
+                    "after": {"type": "string", "description": "Optional: only from this date on, YYYY-MM-DD."},
+                    "before": {"type": "string", "description": "Optional: only up to this date, YYYY-MM-DD."},
+                },
                 required=["query"],
                 handler=self._recall,
             ),
@@ -224,13 +235,21 @@ class HALToolbox:
     async def _recall(self, params: FunctionCallParams) -> None:
         query = str(params.arguments.get("query", "")).strip()
         memories = await self.semantic.recall(query, self.person_name) if query else []
-        profile = self.store.load_profile(self.person_name)
-        facts = profile.get("facts", [])
+        matches = await asyncio.to_thread(
+            self.store.search_conversations,
+            self.person_name,
+            query,
+            after=str(params.arguments.get("after") or ""),
+            before=str(params.arguments.get("before") or ""),
+        )
+        facts = self.store.load_profile(self.person_name).get("facts", [])
         recent = [c.get("summary") for c in self.store.recent_conversations(self.person_name, limit=3) if c.get("summary")]
         await params.result_callback(
             {
+                "matching_conversations": matches,
                 "semantic_matches": memories,
-                "known_facts": facts[-15:],
+                "matching_facts": self.store.search_facts(self.person_name, query)[-15:],
+                "latest_facts": facts[-15:],
                 "recent_conversation_summaries": recent,
                 "notes": self.notes.read()[-2000:],
             }

@@ -400,6 +400,7 @@ class HALSession:
                 state.last_user_text = text
                 if self.record:
                     self.record.add(self.person_name, text)
+                    await self._save_so_far()
                 if not self._ending and _is_dismissal(text):
                     # Deterministic "not now, HAL" dismissal: flag the session to end.
                     # HAL's reply to this turn becomes the goodbye; _hal_stopped then
@@ -424,6 +425,7 @@ class HALSession:
                 state.last_hal_text = text
                 if self.record:
                     self.record.add("HAL", text)
+                    await self._save_so_far()
                 self._emotion_task = asyncio.create_task(self._tag_emotion(text))
             clip_playing = time.monotonic() < self._clip_until
             # Empty content = a tool-only step; HAL is still mid-turn.
@@ -564,6 +566,16 @@ class HALSession:
         return ok
 
     # ---- memory write-back -----------------------------------------------------------
+
+    async def _save_so_far(self) -> None:
+        """Keep the transcript on disk while the conversation runs (strangers are not recorded)."""
+        record = self.record
+        if record is None or record.person_name == UNKNOWN or not record.utterances:
+            return
+        try:
+            self.deps.store.save_transcript(record)
+        except OSError as exc:
+            logger.error(f"Could not save the conversation so far: {exc}")
 
     async def _finish(self) -> None:
         record = self.record

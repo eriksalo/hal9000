@@ -6,12 +6,14 @@ Layout::
         profile.json              facts, counters, timestamps
         notes.md                  HAL's own free-form notes (see notes.py)
         summary.json              rolling conversation summaries
-        conversations/{ts}.json   full transcripts
+        conversations/{ts}.json   full transcripts, kept forever and searchable
 """
 
 from __future__ import annotations
 
 import json
+import math
+import os
 import re
 import shutil
 from dataclasses import dataclass, field
@@ -22,10 +24,32 @@ from typing import Any
 from loguru import logger
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
+_WORD_RE = re.compile(r"[a-z0-9]+")
+_STOPWORDS = frozenset(
+    "a about all an and any are as at be been but by can conversation conversations did do does earlier for from "
+    "had hal has have he her him his how i in is it its last me my of on or our said say she so talk talked tell that "
+    "the their them then there they this to told us was we were what when where which who why will with you your".split()
+)
 
 
 def slugify(name: str) -> str:
     return _SLUG_RE.sub("_", name.strip().lower()).strip("_") or "unknown"
+
+
+def _words(text: str) -> set[str]:
+    """Search terms in ``text``: lowercase, without filler words, plurals folded."""
+    words = (w for w in _WORD_RE.findall(text.lower().replace("'s", "")) if w not in _STOPWORDS)
+    return {w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in words}
+
+
+def _write_json(path: Path, data: dict[str, Any]) -> None:
+    """Replace ``path`` in one step, so a crash or power cut leaves the old file, never half a new one."""
+    tmp = path.with_name(path.name + ".tmp")
+    with tmp.open("w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
 
 
 @dataclass
@@ -49,6 +73,7 @@ class ConversationRecord:
     extracted_facts: list[str] = field(default_factory=list)
     mood: str | None = None
     open_threads: list[str] = field(default_factory=list)
+    path: Path | None = None  # where the transcript is saved, once it is
 
     def add(self, speaker: str, text: str) -> None:
         text = text.strip()
@@ -120,7 +145,7 @@ class MemoryStore:
         }
 
     def save_profile(self, name: str, profile: dict[str, Any]) -> None:
-        self._profile_path(name).write_text(json.dumps(profile, indent=2), encoding="utf-8")
+        _write_json(self._profile_path(name), profile)
 
     def add_facts(self, name: str, facts: list[str]) -> int:
         profile = self.load_profile(name)
@@ -166,7 +191,7 @@ class MemoryStore:
             try:
                 profile = json.loads(profile_path.read_text(encoding="utf-8"))
                 profile["name"] = new
-                profile_path.write_text(json.dumps(profile, indent=2), encoding="utf-8")
+                _write_json(profile_path, profile)
             except (OSError, json.JSONDecodeError) as exc:
                 logger.error(f"Could not update profile name for {new}: {exc}")
         logger.info(f"Renamed memory {old} -> {new}")
@@ -199,14 +224,30 @@ class MemoryStore:
         self.save_profile(name, profile)
         return ConversationRecord(person_name=name, started_at=datetime.now())
 
+    def save_transcript(self, record: ConversationRecord) -> Path:
+        """Write the conversation as it stands. Called as it goes, so a crash loses nothing said."""
+        folder = self._conversations_dir(record.person_name)
+        if record.path is None or record.path.parent != folder:
+            previous = record.path
+            stem = record.started_at.strftime("%Y-%m-%d_%H%M%S")
+            path, n = folder / f"{stem}.json", 2
+            while path.exists():
+                path, n = folder / f"{stem}_{n}.json", n + 1
+            _write_json(path, record.as_dict())
+            record.path = path
+            if previous is not None:  # the speaker turned out to be someone else: it moved to them
+                previous.unlink(missing_ok=True)
+        else:
+            _write_json(record.path, record.as_dict())
+        return record.path
+
     def finish_conversation(self, record: ConversationRecord, reason: str) -> Path | None:
         record.ended_at = datetime.now()
         record.end_reason = reason
         if not record.utterances:
             logger.info(f"Conversation with {record.person_name} had no utterances; not saved")
             return None
-        path = self._conversations_dir(record.person_name) / (record.started_at.strftime("%Y-%m-%d_%H%M%S") + ".json")
-        path.write_text(json.dumps(record.as_dict(), indent=2), encoding="utf-8")
+        path = self.save_transcript(record)
         if record.extracted_facts:
             self.add_facts(record.person_name, record.extracted_facts)
         if record.summary:
@@ -229,7 +270,7 @@ class MemoryStore:
                 "open_threads": open_threads,
             }
         )
-        path.write_text(json.dumps({"summaries": summaries[-20:]}, indent=2), encoding="utf-8")
+        _write_json(path, {"summaries": summaries[-20:]})
 
     def recent_conversations(self, name: str, limit: int = 5) -> list[dict[str, Any]]:
         files = sorted(self._conversations_dir(name).glob("*.json"), reverse=True)[:limit]
@@ -240,6 +281,53 @@ class MemoryStore:
             except (OSError, json.JSONDecodeError) as exc:
                 logger.warning(f"Skipping unreadable conversation {path.name}: {exc}")
         return records
+
+    def search_conversations(
+        self, name: str, query: str = "", *, after: str = "", before: str = "", limit: int = 5, excerpts: int = 4
+    ) -> list[dict[str, Any]]:
+        """Search every saved conversation, best match first (newest first without a query).
+
+        ``after`` and ``before`` are inclusive ``YYYY-MM-DD`` dates.
+        """
+        terms = _words(query) - _words(name)  # their name is in every conversation
+        if not terms and not after and not before:
+            return []
+        found: list[tuple[dict[str, Any], list[set[str]], set[str]]] = []
+        for path in sorted(self._conversations_dir(name).glob("*.json"), reverse=True):
+            day = path.name[:10]
+            if (after and day < after) or (before and day > before):
+                continue
+            try:
+                record = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            lines = [_words(u.get("text", "")) & terms for u in record.get("utterances", [])]
+            hits = set().union(_words(record.get("summary") or "") & terms, *lines)
+            if hits or not terms:
+                found.append((record, lines, hits))
+        # A word that appears in few conversations says more than one that appears in most.
+        spread = {t: sum(t in hits for _, _, hits in found) for t in terms}
+        weight = {t: math.log(1 + len(found) / n) if n else 0.0 for t, n in spread.items()}
+        found.sort(key=lambda item: sum(weight[t] for t in item[2]), reverse=True)  # stable: newest first on ties
+        results: list[dict[str, Any]] = []
+        for record, lines, _ in found[:limit]:
+            said = record.get("utterances", [])
+            best = sorted(range(len(said)), key=lambda i: -sum(weight[t] for t in lines[i]))
+            chosen = {i for i in best[:excerpts] if lines[i]} if terms else set(range(min(len(said), excerpts)))
+            chosen |= {i + 1 for i in chosen if terms and i + 1 < len(said)}  # with the reply to it
+            results.append(
+                {
+                    "when": _pretty_date(record.get("started_at") or ""),
+                    "summary": record.get("summary"),
+                    "excerpts": [f"{said[i].get('speaker')}: {said[i].get('text', '')[:300]}" for i in sorted(chosen)],
+                }
+            )
+        return results
+
+    def search_facts(self, name: str, query: str) -> list[str]:
+        """Every known fact that shares a word with ``query``."""
+        terms = _words(query) - _words(name)
+        return [f for f in self.load_profile(name).get("facts", []) if _words(f) & terms]
 
     # ---- context for the LLM ---------------------------------------------------
 
