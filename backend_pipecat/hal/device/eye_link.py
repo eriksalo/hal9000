@@ -9,8 +9,7 @@ that someone is in view. HAL sends the eye stream (``hal.display_stream``) and:
     {"blank_after": 300}   screen off after this long with nobody seen and no wake word; 0 = never
     {"seen": true}         somebody is in view (repeated while they are)
     {"restart": true}      reboot, which also checks for new firmware
-    {"wake_tune": {"threshold": 0.2, "phrases": [{"text", "phonemes"?}]}}
-                           try other wake phrases until the next restart
+    {"update_assets": true}  restart and fetch /firmware/<board>-assets.bin (wake word model, fonts)
     {"play_test": true}    hear the recording just sent as binary messages (16 kHz mono
                            s16le) as if it came from the microphone, to test the wake word
 
@@ -70,12 +69,12 @@ class EyeLinks:
         await ws.send_str(json.dumps({"restart": True}))
         return True
 
-    async def tune_wake_word(self, device_id: str, tuning: dict) -> bool:
-        """Try other wake phrases or another threshold, until the device restarts."""
+    async def update_assets(self, device_id: str) -> bool:
+        """Have the device restart and fetch its assets (``<board>-assets.bin``) again."""
         ws = self._links.get(device_id)
         if ws is None or ws.closed:
             return False
-        await ws.send_str(json.dumps({"wake_tune": tuning}))
+        await ws.send_str(json.dumps({"update_assets": True}))
         return True
 
     async def play_test_audio(self, device_id: str, pcm: bytes) -> bool:

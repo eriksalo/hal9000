@@ -22,8 +22,7 @@ Endpoints (compatible with the firmware in ``esp32_display/``):
     POST /api/hal/devices/restart {"device_id": ...} -> reboot a device over its eye link (installs new firmware)
     POST /api/hal/devices/test-audio?device_id=... -> the device hears the body (16 kHz mono
                                            s16le, up to 6 s) as if its microphone had: a wake word test
-    POST /api/hal/devices/wake-tune {"device_id", "threshold": 0-1, "phrases": [{"text", "phonemes"?}]}
-                                        -> other wake phrases, until the device restarts
+    POST /api/hal/devices/update-assets {"device_id": ...} -> fetch wake word model and fonts again
     POST /api/hal/start  {"name": ...}  -> start a conversation manually
     POST /api/hal/end                   -> end the active conversation
 """
@@ -487,7 +486,7 @@ def create_status_app(ctx: "AppContext") -> web.Application:
             web.post("/api/hal/devices/forget", _device_forget),
             web.post("/api/hal/devices/restart", _device_restart),
             web.post("/api/hal/devices/test-audio", _device_test_audio),
-            web.post("/api/hal/devices/wake-tune", _device_wake_tune),
+            web.post("/api/hal/devices/update-assets", _device_update_assets),
             web.post("/api/hal/start", _start),
             web.post("/api/hal/wake/training", _wake_training),
             web.get("/api/hal/wake/training", _wake_training_peak),
@@ -737,23 +736,16 @@ async def _device_restart(request: web.Request) -> web.Response:
     return web.json_response({"restarting": device_id})
 
 
-async def _device_wake_tune(request: web.Request) -> web.Response:
+async def _device_update_assets(request: web.Request) -> web.Response:
     ctx: AppContext = request.app["ctx"]
-    try:
-        body = await request.json()
-        threshold = float(body["threshold"])
-        phrases = [
-            {key: str(phrase[key])[:64] for key in ("text", "phonemes") if phrase.get(key)}
-            for phrase in body["phrases"][:16]
-        ]
-    except (ValueError, KeyError, TypeError, AttributeError):
-        return web.json_response({"error": "need threshold and phrases"}, status=400)
-    if not 0 < threshold < 1 or not phrases or not all("text" in phrase for phrase in phrases):
-        return web.json_response({"error": "threshold must be 0-1 and every phrase needs text"}, status=400)
-    tuning = {"threshold": threshold, "phrases": phrases}
-    if not await ctx.eye_links.tune_wake_word(normalize_device_id(str(body.get("device_id", ""))), tuning):
+    body = await request.json() if request.can_read_body else {}
+    device_id = normalize_device_id(str(body.get("device_id", "")))
+    if ctx.state.in_conversation:
+        return web.json_response({"error": "HAL is in a conversation"}, status=409)
+    if not await ctx.eye_links.update_assets(device_id):
         return web.json_response({"error": "device is not connected"}, status=409)
-    return web.json_response({"trying": tuning})
+    logger.info(f"Device {device_id} told to fetch its assets")
+    return web.json_response({"updating": device_id})
 
 
 async def _device_test_audio(request: web.Request) -> web.Response:

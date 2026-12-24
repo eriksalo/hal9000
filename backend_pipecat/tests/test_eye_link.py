@@ -64,6 +64,8 @@ def test_dashboard_override_and_sight_reach_an_idle_eye(tmp_path):
             assert DEVICE in ctx.eye_links
             assert await ctx.eye_links.restart(DEVICE)
             assert await receive_until(ws, "restart") == {"restart": True}
+            assert await ctx.eye_links.update_assets(DEVICE)
+            assert await receive_until(ws, "update_assets") == {"update_assets": True}
 
     run(ctx, steps)
 
