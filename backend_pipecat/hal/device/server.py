@@ -5,7 +5,9 @@
     POST /xiaozhi/ota/activate   202 while a pairing waits for approval, 200 once approved
     GET  /xiaozhi/v1/            WebSocket; ``Authorization: Bearer <DEVICE_TOKEN>``
     POST /camera/v1/frame        one JPEG from the device's camera board (same bearer
-                                 token); the reply says when to send the next
+                                 token); the reply says when to send the next. With an
+                                 X-Camera-Error header and no body: why there is none
+    GET  /firmware/<board>.bin   the image an approved device was told to update to
 
 A new device is approved by typing the code it shows into the LAN dashboard.
 
@@ -31,6 +33,7 @@ from zoneinfo import ZoneInfo
 from aiohttp import WSMsgType, web
 from loguru import logger
 
+from hal.device.firmware import FIRMWARE_PATH
 from hal.device.protocol import (
     DeviceHello,
     board_name_of,
@@ -78,6 +81,7 @@ def create_device_app(ctx: "AppContext") -> web.Application:
             web.post(OTA_PATH.rstrip("/"), _ota),
             web.post(OTA_PATH + "activate", _ota_activate),
             web.post(CAMERA_FRAME_PATH, _camera_frame),
+            web.get(FIRMWARE_PATH + "{board}.bin", _firmware),
         ]
     )
     return app
@@ -87,8 +91,15 @@ def websocket_url(request: web.Request, configured: str) -> str:
     """The URL a device should connect to: configured, or the way it reached us."""
     if configured:
         return configured
-    secure = request.headers.get("X-Forwarded-Proto", request.scheme).split(",")[0].strip() == "https"
-    return f"{'wss' if secure else 'ws'}://{request.host}{DEVICE_PATH}"
+    return f"{'wss' if _is_https(request) else 'ws'}://{request.host}{DEVICE_PATH}"
+
+
+def _is_https(request: web.Request) -> bool:
+    return request.headers.get("X-Forwarded-Proto", request.scheme).split(",")[0].strip() == "https"
+
+
+def firmware_url(request: web.Request, board: str) -> str:
+    return f"{'https' if _is_https(request) else 'http'}://{request.host}{FIRMWARE_PATH}{board}.bin"
 
 
 def _timezone_offset_mins(timezone: str) -> int:
@@ -117,6 +128,11 @@ async def _ota(request: web.Request) -> web.Response:
         "firmware_version": firmware_version_of(body),
     }
     if devices.is_approved(device_id):
+        running, board = common["firmware_version"], board_name_of(body)
+        devices.note_seen(device_id, ip=request.remote, firmware=running)
+        offered = ctx.firmware.offer(device_id, board=board, running=running)
+        if offered:
+            common |= {"firmware_version": offered, "firmware_url": firmware_url(request, board)}
         url = websocket_url(request, config.server.device_public_url)
         return web.json_response(ota_config(websocket_url=url, token=config.server.device_token, **common))
     pairing = devices.pairing_for(device_id, board=board_name_of(body))
@@ -137,6 +153,15 @@ async def _ota_activate(request: web.Request) -> web.Response:
     return web.json_response({"message": "Waiting for approval on the HAL dashboard"}, status=202)
 
 
+async def _firmware(request: web.Request) -> web.StreamResponse:
+    ctx: AppContext = request.app["ctx"]
+    path = ctx.firmware.image_for(request.match_info["board"])
+    if path is None:
+        return web.json_response({"error": "no such firmware"}, status=404)
+    logger.info(f"Sending {path.name} to {request.remote}")
+    return web.FileResponse(path, headers={"Content-Type": "application/octet-stream"})
+
+
 async def _camera_frame(request: web.Request) -> web.Response:
     """One frame from the camera board; the reply paces the next one."""
     ctx: AppContext = request.app["ctx"]
@@ -146,10 +171,14 @@ async def _camera_frame(request: web.Request) -> web.Response:
     push = getattr(ctx.camera, "push_jpeg", None)
     if push is None:
         return web.json_response({"error": "remote camera is not enabled (CAMERA_TYPE=remote)"}, status=503)
+    device_id = request.headers.get("Device-Id")
+    problem = request.headers.get("X-Camera-Error")
+    if problem:
+        ctx.camera.report_problem(problem, device_id=device_id)
+        return web.json_response({"interval_ms": ctx.camera_interval_ms()})
     data = await request.read()
     if not data:
         return web.json_response({"error": "empty body"}, status=400)
-    device_id = request.headers.get("Device-Id")
     if not await asyncio.to_thread(push, data, device_id=device_id):
         logger.warning(f"Camera frame from {device_id or request.remote} is not a JPEG ({len(data)} bytes)")
         return web.json_response({"error": "not a decodable JPEG"}, status=400)
@@ -205,6 +234,9 @@ async def _device_ws(request: web.Request) -> web.StreamResponse:
         await ws.close(code=CLOSE_TRY_AGAIN_LATER, message=b"busy")
         return ws
     session = ctx.session
+    if ctx.devices is not None:
+        ctx.devices.note_seen(device_id, ip=request.remote)
+        ctx.devices.set_talking(device_id, True)
     logger.info(
         f"Device {device_id} connected (protocol v{hello.version}, hal_eye={hello.hal_eye}); talking to {person}"
     )
@@ -220,6 +252,8 @@ async def _device_ws(request: web.Request) -> web.StreamResponse:
                 await ctx.end_conversation("device_disconnected")
             await asyncio.wait({finished}, timeout=30)
     finally:
+        if ctx.devices is not None:
+            ctx.devices.set_talking(device_id, False)
         for task in (reader, mirror, finished):
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):

@@ -32,3 +32,8 @@ HAL_OTA_PASSWORD=<OTA_PASSWORD from secrets.h> pio run -e xiao_ota -t upload
 - Leave the stick-on heatsink off: it does not fit behind the faceplate, and at these frame
   rates the board does not need it.
 - The camera mount is in `../mini_case` (lens hole in the faceplate, `camclip` strap).
+
+## No picture?
+
+If the sensor does not start, the board says so: the brain's dashboard shows the reason in
+the camera panel, and the board retries every 10 seconds.

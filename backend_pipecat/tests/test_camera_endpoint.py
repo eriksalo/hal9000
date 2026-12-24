@@ -95,3 +95,44 @@ def test_oversized_frame_is_refused():
 
     assert asyncio.run(post()) == 413
     assert ctx.camera.latest_frame() is None
+
+
+def test_camera_fault_is_kept_until_a_frame_arrives():
+    ctx = FakeContext(remote=True)
+    status, _ = asyncio.run(_post(ctx, b"", {**AUTH, "X-Camera-Error": "sensor did not start"}))
+    assert status == 200
+    assert ctx.camera.info()["problem"] == "sensor did not start"
+    asyncio.run(_post(ctx, jpeg(), AUTH))
+    assert "problem" not in ctx.camera.info()
+
+
+def test_ota_offers_newer_firmware_and_serves_it(tmp_path):
+    from hal.device.firmware import FirmwareStore
+    from hal.device.registry import DeviceRegistry
+    from hal.device.server import OTA_PATH
+    from test_device_firmware import app_image
+
+    ctx = FakeContext(remote=True)
+    device_id = AUTH["Device-Id"]
+    ctx.devices = DeviceRegistry(tmp_path / "devices.json", preapproved=(device_id,))
+    ctx.firmware = FirmwareStore(tmp_path)
+    (tmp_path / "hal-mini.bin").write_bytes(app_image("2.6.1"))
+    body = {"application": {"version": "2.6.0"}, "board": {"name": "hal-mini"}}
+
+    async def check() -> tuple[dict, bytes, int]:
+        runner = await start_device_server(ctx, "127.0.0.1", 0)
+        base = f"http://127.0.0.1:{runner.addresses[0][1]}"
+        try:
+            async with aiohttp.ClientSession() as http:
+                async with http.post(base + OTA_PATH, json=body, headers={"Device-Id": device_id}) as response:
+                    offer = (await response.json())["firmware"]
+                async with http.get(offer["url"]) as response:
+                    image = await response.read()
+                async with http.get(base + "/firmware/nope.bin") as response:
+                    return offer, image, response.status
+        finally:
+            await runner.cleanup()
+
+    offer, image, missing = asyncio.run(check())
+    assert offer["version"] == "2.6.1" and image == app_image("2.6.1") and missing == 404
+    assert ctx.devices.approved()[0]["firmware"] == "2.6.0"

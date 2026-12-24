@@ -27,6 +27,7 @@ from hal.services.volume import VolumeControl
 from hal.state import HALState
 from hal.vision.faces import UNKNOWN
 from hal.vision.gaze import gaze_target
+from hal.device.firmware import FirmwareStore
 from hal.display_serial import DisplaySerialLink
 from hal.vision.tracker import PresenceEvent
 from hal.wake import WakeWordListener, choose_wake_person
@@ -51,6 +52,10 @@ INTRODUCED_FACE_MAX_AGE_SECS = 10.0
 def configure_logging(level: str) -> None:
     logger.remove()
     logger.add(sys.stderr, level=level.upper(), enqueue=True)
+
+
+# A dashboard that fetched a frame this recently counts as watching the camera.
+CAMERA_WATCHED_SECS = 5.0
 
 
 class AppContext:
@@ -105,6 +110,8 @@ class AppContext:
         self._session_lock = asyncio.Lock()
         self._departure_timer: asyncio.Task | None = None
         self._esp32_last_seen: tuple[str, float] | None = None
+        self._camera_viewed_at = float("-inf")
+        self.firmware = FirmwareStore(config.server.firmware_dir)
         self.current_profile: ServiceProfile | None = None
         self._offline_announced_at = float("-inf")
         self._display_name_until = 0.0
@@ -488,6 +495,10 @@ class AppContext:
         if remote:
             self._esp32_last_seen = (remote, time.time())
 
+    def note_camera_viewed(self) -> None:
+        """The dashboard just fetched a frame."""
+        self._camera_viewed_at = time.monotonic()
+
     def camera_info(self) -> dict:
         if self.camera is None:
             return {"type": "none", "live": False}
@@ -500,7 +511,12 @@ class AppContext:
 
         in_conversation = self.session is not None and not self.session._done.is_set()
         people_present = bool(self.presence and self.presence.tracker.tracked)
-        return frame_interval_ms(self.config.vision, in_conversation=in_conversation, people_present=people_present)
+        return frame_interval_ms(
+            self.config.vision,
+            in_conversation=in_conversation,
+            people_present=people_present,
+            watched=time.monotonic() - self._camera_viewed_at < CAMERA_WATCHED_SECS,
+        )
 
     def esp32_info(self) -> dict:
         if not self._esp32_last_seen:

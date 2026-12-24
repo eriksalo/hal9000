@@ -86,7 +86,15 @@ DASHBOARD_HTML = r"""<!doctype html>
   .row span:last-child { color:#fff; }
   .say { min-height:40px; padding:8px 10px; background:#101010; border-left:3px solid #333; border-radius:4px; margin-top:6px; font-size:14px; }
   .say.you { border-color:var(--green); } .say.hal { border-color:var(--orange); }
-  img#cam { width:100%; border-radius:8px; background:#000; aspect-ratio:1/1; object-fit:cover; filter:saturate(1.1); }
+  .cam { position:relative; width:100%; aspect-ratio:4/3; border-radius:8px; overflow:hidden; background:#000; }
+  .cam img { width:100%; height:100%; object-fit:contain; display:block; }
+  .cam.dark img { visibility:hidden; }
+  .cam-msg { position:absolute; inset:0; display:none; flex-direction:column; align-items:center; justify-content:center;
+             text-align:center; gap:8px; padding:24px; color:#b8b8b8; font-size:14px; line-height:1.5; }
+  .cam.dark .cam-msg { display:flex; }
+  .cam-msg b { color:var(--amber); font-weight:normal; letter-spacing:2px; text-transform:uppercase; }
+  .cam:fullscreen { aspect-ratio:auto; border-radius:0; }
+  .cam-foot { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:8px; font-size:12px; color:#8a8a8a; }
   input,button { font-family:inherit; font-size:14px; }
   input { background:#0c0c0c; border:1px solid #333; color:#eee; padding:8px; border-radius:6px; }
   button { background:#1c1c1c; border:1px solid #444; color:#eee; padding:8px 14px; border-radius:6px; cursor:pointer; }
@@ -137,6 +145,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     <div class="row"><span>People in view</span><span id="present">&mdash;</span></div>
     <div class="row"><span>Known faces</span><span id="faces">&mdash;</span></div>
     <div class="row"><span>Conversations</span><span id="count">&mdash;</span></div>
+    <div class="row" id="devrow" style="display:none"><span>Device</span><span id="devstat">&mdash;</span></div>
     <div class="row"><span>Brain / Ears / Voice</span><span id="svc" class="tag">&mdash;</span></div>
     <h2 style="margin-top:16px">Transcript</h2>
     <div class="say you"><span class="tag">YOU&nbsp;</span><span id="you">&mdash;</span></div>
@@ -145,7 +154,11 @@ DASHBOARD_HTML = r"""<!doctype html>
 
   <div class="panel">
     <h2>Camera</h2>
-    <img id="cam" alt="camera" src="/api/vision/frame">
+    <div class="cam dark" id="cambox">
+      <img id="cam" alt="What HAL sees">
+      <div class="cam-msg"><b id="camtitle">Connecting</b><span id="camwhy"></span></div>
+    </div>
+    <div class="cam-foot"><span id="caminfo">&mdash;</span><button onclick="$('cambox').requestFullscreen()">Full screen</button></div>
     <h2 style="margin-top:16px">Controls</h2>
     <div class="ctl">
       <input id="startName" placeholder="name (e.g. Erik)">
@@ -232,13 +245,60 @@ async function poll(){
     $('you').textContent = d.last_user_text || '—';
     $('hal').textContent = d.last_hal_text || '—';
     $('net').textContent = d.online ? 'online' : 'offline'; $('net').className = 'pill '+(d.online?'online':'offline');
-    const e = d.esp32||{}; $('esp').textContent = 'eye '+(e.connected?'connected':'offline'); $('esp').className='pill '+(e.connected?'online':'offline');
-    $('wake').textContent = d.wake_armed ? 'wake armed' : (d.in_conversation ? 'wake paused' : 'wake off'); $('wake').className='pill '+(d.wake_armed?'online':'offline');
+    if(d.headless) showDevice(d.devices||[]);
+    else {
+      const e = d.esp32||{}; $('esp').textContent = 'eye '+(e.connected?'connected':'offline'); $('esp').className='pill '+(e.connected?'online':'offline');
+      $('wake').textContent = d.wake_armed ? 'wake armed' : (d.in_conversation ? 'wake paused' : 'wake off'); $('wake').className='pill '+(d.wake_armed?'online':'offline');
+    }
+    showCamera(d.camera||{});
     if(d.volume==null){ $('vol').disabled=true; $('volval').textContent='n/a'; }
     else { $('vol').disabled=false; if(!volDragging){ $('vol').value=d.volume; volLabel(); } }
-  } catch(err){ $('sub').textContent = 'backend unreachable'; }
+  } catch(err){ $('sub').textContent = 'backend unreachable'; camDark('No signal','HAL is not answering. The picture returns when it does.'); }
 }
-function refreshCam(){ $('cam').src = '/api/vision/frame?t=' + Date.now(); }
+
+// ---- Mini: its own online/offline state (headless only) -----------------
+function ago(t){
+  const s=Math.max(0, Date.now()/1000-t);
+  return s<90 ? Math.round(s)+' s ago' : s<5400 ? Math.round(s/60)+' min ago' : s<129600 ? Math.round(s/3600)+' h ago' : Math.round(s/86400)+' days ago';
+}
+function deviceState(v){ return v.in_conversation ? 'talking' : v.online===true ? 'online' : v.online===false ? 'offline' : 'not seen since restart'; }
+function showDevice(list){
+  $('wake').style.display='none';  // the device listens for its own wake word
+  $('devrow').style.display='';
+  const v=list.find(x=>x.online) || list[0];
+  if(!v){ $('esp').textContent='no device paired'; $('esp').className='pill offline'; $('devstat').textContent='none paired'; return; }
+  const st=deviceState(v), name=v.board||v.device_id;
+  $('esp').textContent=name+' '+st; $('esp').className='pill '+(v.online?'online':v.online===false?'offline':'');
+  $('devstat').textContent=[st, v.firmware&&('v'+v.firmware), v.last_seen&&('last contact '+ago(v.last_seen))].filter(Boolean).join(', ');
+}
+
+// ---- Camera --------------------------------------------------------------
+let camLive=false, camBusy=false;
+function camDark(title, why){ camLive=false; $('cambox').classList.add('dark'); $('camtitle').textContent=title; $('camwhy').textContent=why; $('caminfo').textContent='no picture'; }
+function showCamera(c){
+  if(c.live){
+    camLive=true;
+    $('caminfo').textContent=['live', c.size, c.last_frame_secs_ago!=null&&(c.last_frame_secs_ago.toFixed(1)+' s old')].filter(Boolean).join(', ');
+    return;
+  }
+  if(c.type==='none') return camDark('Camera off','Vision is turned off on this HAL.');
+  if(c.problem && c.problem_secs_ago<60) return camDark('Camera fault', c.problem);
+  if(c.last_frame_secs_ago!=null) return camDark('Signal lost','Last picture '+ago(Date.now()/1000-c.last_frame_secs_ago)+'. Check that the camera board has power and WiFi.');
+  camDark('No picture yet', c.type==='remote' ? 'The camera board has not sent a frame since HAL started.' : 'The camera has not delivered a frame.');
+}
+// One request at a time, and none while the tab is hidden: being watched makes the camera send faster.
+async function refreshCam(){
+  if(!camLive || camBusy || document.hidden) return;
+  camBusy=true;
+  try {
+    const r=await fetch('/api/vision/frame',{cache:'no-store'});
+    if(!r.ok) return;
+    const url=URL.createObjectURL(await r.blob()), img=$('cam'), old=img.src;
+    img.src=url; await img.decode();
+    $('cambox').classList.remove('dark');
+    if(old.startsWith('blob:')) URL.revokeObjectURL(old);
+  } catch(e){} finally { camBusy=false; }
+}
 async function post(url, body){
   try { const r = await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body||{})});
     const d = await r.json().catch(()=>({})); flash(JSON.stringify(d)); poll(); loadPeople(); return d; }
@@ -314,7 +374,8 @@ async function loadDevices(){
       const row=document.createElement('div'); row.className='person';
       const nm=document.createElement('div'); nm.className='pname'; nm.textContent=a.device_id; row.appendChild(nm);
       const meta=document.createElement('div'); meta.className='meta'; meta.textContent=a.board||''; row.appendChild(meta);
-      row.appendChild(badge('', 'paired', '#39d353'));
+      meta.textContent=[a.board, a.ip, a.firmware&&('v'+a.firmware)].filter(Boolean).join('  •  ');
+      row.appendChild(badge('', deviceState(a), a.online ? '#39d353' : '#999'));
       const del=document.createElement('button'); del.className='btn-del'; del.textContent='Forget';
       del.onclick=()=>forgetDevice(a.device_id); row.appendChild(del);
       box.appendChild(row);
@@ -374,7 +435,7 @@ async function eyePollStats(){ try { eyeShow(await (await fetch('/api/hal/eye',{
 async function eyeAct(name){ await post('/api/hal/eye/action',{name}); }
 eyePollStats(); setInterval(eyePollStats, 1000);
 
-poll(); loadPeople(); setInterval(poll, 1000); setInterval(refreshCam, 1500); setInterval(loadPeople, 5000);
+poll(); loadPeople(); setInterval(poll, 1000); setInterval(refreshCam, 300); setInterval(loadPeople, 5000);
 </script>
 </body>
 </html>
@@ -486,6 +547,7 @@ async def _face_frame(request: web.Request) -> web.Response:
 async def _vision_frame(request: web.Request) -> web.Response:
     ctx: AppContext = request.app["ctx"]
     jpeg = ctx.camera.jpeg() if ctx.camera else None
+    ctx.note_camera_viewed()
     if jpeg is None:
         return web.json_response({"error": "no frame"}, status=503)
     return web.Response(body=jpeg, content_type="image/jpeg")
@@ -499,6 +561,7 @@ async def _status(request: web.Request) -> web.Response:
     payload["known_faces"] = ctx.recognizer.known_names() if ctx.recognizer else []
     payload["esp32"] = ctx.esp32_info()
     payload["camera"] = ctx.camera_info()
+    payload["devices"] = ctx.devices.approved() if ctx.devices else []
     payload["services"] = ctx.service_profile_info()
     return web.json_response(payload)
 

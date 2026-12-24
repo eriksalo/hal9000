@@ -247,3 +247,9 @@ docker compose --profile tunnel up -d     # adds cloudflared once TUNNEL_TOKEN i
 `backend/` (Flask + Vosk + hand-rolled state machine) and `frontend_pipecat/` (Daily.co
 client) are superseded by this package and the prebuilt WebRTC client. They are kept for
 reference only.
+
+## Updating the mini over the network
+
+Put its app image at `data/firmware/hal-mini.bin` on the headless host. At its next boot the
+mini asks HAL for settings, sees a newer version and installs it. The version is the one built
+into the image (`PROJECT_VER`), so raise it for every release.

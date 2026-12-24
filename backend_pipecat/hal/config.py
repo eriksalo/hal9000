@@ -204,6 +204,8 @@ class ServerConfig:
     # The ws(s):// URL devices are told to connect to. Empty = derive it from the
     # address the device reached the OTA endpoint on (right for LAN and for a tunnel).
     device_public_url: str = ""
+    # App images offered to devices at boot, as <board>.bin (hal/device/firmware.py). None = no updates.
+    firmware_dir: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -394,6 +396,7 @@ def load_config(dotenv_path: Path | None = None) -> HALConfig:
             device_token=_env("DEVICE_TOKEN"),
             device_ids=tuple(d.strip() for d in _env("DEVICE_IDS").split(",") if d.strip()),
             device_public_url=_env("DEVICE_PUBLIC_URL"),
+            firmware_dir=Path(_env("FIRMWARE_DIR")) if _env("FIRMWARE_DIR") else None,
         ),
         wake=WakeConfig(
             enabled=_env_bool("WAKE_ENABLED", True),

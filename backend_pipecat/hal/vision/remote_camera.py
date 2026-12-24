@@ -20,13 +20,16 @@ from hal.config import VisionConfig
 from hal.vision.camera import FrameSource
 
 
-def frame_interval_ms(config: VisionConfig, *, in_conversation: bool, people_present: bool) -> int:
+def frame_interval_ms(
+    config: VisionConfig, *, in_conversation: bool, people_present: bool, watched: bool = False
+) -> int:
     """How long the camera should wait before its next frame.
 
     Slow when the room is empty, so the board stays cool in its case; quick while
-    someone is in view or HAL is talking, so the eye can follow them.
+    someone is in view or HAL is talking, so the eye can follow them, and while
+    somebody has the camera open on the dashboard (``watched``).
     """
-    active = in_conversation or people_present
+    active = in_conversation or people_present or watched
     return config.remote_active_interval_ms if active else config.remote_idle_interval_ms
 
 
@@ -45,6 +48,9 @@ class RemoteCamera(FrameSource):
         self._frame_seq = 0
         self._device_id: str | None = None
         self._was_live = False
+        # Why the board has no picture to send, and when it last said so.
+        self._problem: str | None = None
+        self._problem_at = 0.0
 
     def start(self) -> None:
         logger.info("Remote camera: waiting for frames on the device port")
@@ -65,11 +71,22 @@ class RemoteCamera(FrameSource):
             self._frame_at = self._clock()
             self._frame_seq += 1
             self._device_id = device_id or self._device_id
+            self._problem = None
             if not self._was_live:
                 self._was_live = True
                 height, width = frame.shape[:2]
                 logger.info(f"Remote camera {self._device_id or 'unknown'} is sending frames ({width}x{height})")
         return True
+
+    def report_problem(self, problem: str, *, device_id: str | None = None) -> None:
+        """The board is up but has no picture; remember why, for the dashboard."""
+        problem = problem.strip()[:200]
+        with self._lock:
+            if problem != self._problem:
+                logger.warning(f"Remote camera {device_id or 'unknown'} reports: {problem}")
+            self._problem = problem
+            self._problem_at = self._clock()
+            self._device_id = device_id or self._device_id
 
     def latest_frame(self) -> np.ndarray | None:
         with self._lock:
@@ -90,8 +107,11 @@ class RemoteCamera(FrameSource):
 
     def info(self) -> dict:
         with self._lock:
+            problem = {}
+            if self._problem:
+                problem = {"problem": self._problem, "problem_secs_ago": round(self._clock() - self._problem_at, 1)}
             if self._frame is None:
-                return {"type": "remote", "live": False, "frames": 0}
+                return {"type": "remote", "live": False, "frames": 0, **problem}
             age = self._clock() - self._frame_at
             height, width = self._frame.shape[:2]
             return {
@@ -101,4 +121,5 @@ class RemoteCamera(FrameSource):
                 "last_frame_secs_ago": round(age, 1),
                 "size": f"{width}x{height}",
                 "device_id": self._device_id,
+                **problem,
             }

@@ -20,6 +20,8 @@ services:
       MEMORY_DIR: /data/memory
       QDRANT_PATH: /data/memory/qdrant
       CLIPS_DIR: /data/clips
+      # hal-mini.bin here is offered to the mini when it boots, if it is newer.
+      FIRMWARE_DIR: /data/firmware
       # Vision comes from the mini's camera board, which posts frames to :8090.
       CAMERA_TYPE: remote
       FACE_DATABASE: /data/face_database.json
