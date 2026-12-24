@@ -24,7 +24,7 @@ assembly steps and the camera-fit notes; read it first.
 | `camclip` | strap across the back of the camera head; holds the lens on its own |
 | `camcradle` | strap across the back of the camera's XIAO board (name kept from an earlier cradle) |
 | `backplate` | snap-on back with vent slots |
-| `stand` | solid 110 mm square base with an upright cradle: two back fins, two front corner rails, two M3 bolts from below |
+| `stand` | solid, flat 110 mm square base with a 2 mm pocket for the case; two M3 bolts from below hold it |
 
 Outputs are in `out/`: `Hal9000 mini - <part>.step/.stl` and `Hal9000 mini.3mf` (Bambu P1S project,
 two plates: silver + hidden parts, black panels). All are committed.
@@ -77,7 +77,7 @@ Check after every change:
 - Camera lens looks up 20 degrees; the owner likes the pocket on the faceplate and wants the lens
   held by its own bolt-on clip.
 - The stand holds the case upright (asked for 2026-12-24, replaces the 15 degree lean, which tipped too easily).
-  It is printed solid for weight.
+  It is printed solid for weight. The fins and corner rails of its first version were removed at the owner's request.
 - Two M3 socket head bolts from below hold the case to the stand, in heat-set inserts in the shell (`base_*` in
   `Params`). The owner did not name an insert; the 4.0 mm hole suits common M3 ones, so check it against theirs.
 - Parts are named `Hal9000 mini - <part>`.

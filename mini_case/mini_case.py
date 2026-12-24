@@ -198,8 +198,7 @@ class Params:
     usb_notch_y: float = 12.0  # slot centre above the case bottom
     usb_side: int = -1  # -1 = right-hand side seen from the front, +1 = left
 
-    # Stand: a heavy base with an upright cradle. The case slides in from above, between two
-    # fins behind it and two rails that wrap its front corners over the silver edge only.
+    # Stand: a solid flat base. The case sits upright in a shallow pocket and two bolts from below hold it.
     # Print it solid (100% infill): its weight is what keeps the case from tipping.
     stand_w: float = 110.0
     stand_l: float = 110.0  # front to back, centred on the case's own weight
@@ -209,14 +208,7 @@ class Params:
     stand_bevel: float = 2.0
     stand_recess: float = 2.0  # how deep the case bottom sits in the base, below the grill
     stand_fit: float = 0.3  # clearance per side across the case
-    stand_fit_depth: float = 0.2  # clearance per side front to back; sets how much the case can rock
-    stand_cheek: float = 3.0
-    stand_rail_h: float = 36.0  # rails and fins, above the case bottom
-    stand_rail_d: float = 14.0  # rails reach this far back; the cable slot starts at 16.8
-    stand_lip: float = 2.2  # rails cover this much of the 2.5 mm front edge
-    stand_fin_t: float = 4.0  # fin depth at the top
-    stand_fin_reach: float = 26.0  # and at the base
-    stand_fin_gap: float = 48.0  # open middle between the two fins, for the backplate vents
+    stand_fit_depth: float = 0.2  # clearance per side front to back
 
 
 @dataclass(frozen=True)
@@ -659,25 +651,12 @@ def back_vents(p: Params, d: Dims) -> cq.Workplane:
 def build_stand(p: Params, d: Dims) -> cq.Workplane:
     """Upright table stand. Frame: X across, Y=0 at the case front and + toward its back, Z up from the table."""
     seat = stand_seat_z(p)
-    top = seat + p.stand_rail_h
     inner = d.width / 2 + p.stand_fit
-    outer = inner + p.stand_cheek
     front, back = -p.stand_fit_depth, p.depth + p.back_t + p.stand_fit_depth
-    sunk = p.stand_t - 1.0  # rails and fins start inside the base
 
-    base = box(-p.stand_w / 2, p.stand_w / 2, p.stand_mid - p.stand_l / 2, p.stand_mid + p.stand_l / 2, 0, p.stand_t)
-    base = base.edges("|Z").fillet(p.stand_corner).faces(">Z").edges().chamfer(p.stand_bevel)
-    base = base.cut(box(-inner, inner, front, back, seat, p.stand_t))
-
-    fin_profile = [(back, sunk), (back, top), (back + p.stand_fin_t, top), (back + p.stand_fin_reach, p.stand_t), (back + p.stand_fin_reach, sunk)]
-    fin = cq.Workplane("YZ").polyline(fin_profile).close().extrude(outer - p.stand_fin_gap / 2).translate((p.stand_fin_gap / 2, 0, 0))
-
-    rail = box(d.width / 2 - p.stand_lip, outer, front - p.stand_cheek, p.stand_rail_d, sunk, top)
-    rail = rail.edges("|Z and >X and <Y").fillet(p.stand_cheek)
-    rail = rail.cut(box(0, inner, front, 100.0, 0, top))
-
-    half = fin.union(rail)
-    stand = base.union(half).union(half.mirror("YZ"))
+    stand = box(-p.stand_w / 2, p.stand_w / 2, p.stand_mid - p.stand_l / 2, p.stand_mid + p.stand_l / 2, 0, p.stand_t)
+    stand = stand.edges("|Z").fillet(p.stand_corner).faces(">Z").edges().chamfer(p.stand_bevel)
+    stand = stand.cut(box(-inner, inner, front, back, seat, p.stand_t))
     for x, y in base_bolts(p):
         stand = stand.cut(cyl(p.base_head_dia, x, y, 0, p.base_head_depth)).cut(cyl(p.base_bolt_clear, x, y, 0, p.stand_t))
         # two bridged 0.2 mm layers, so the recess prints face down without support
