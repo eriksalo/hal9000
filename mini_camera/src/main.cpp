@@ -20,6 +20,7 @@
 #include <HTTPClient.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
+#include <Wire.h>
 
 #include "esp_camera.h"
 #include "secrets.h"
@@ -67,6 +68,38 @@ static String device_id;
 
 static bool is_https() { return String(HAL_CAMERA_URL).startsWith("https://"); }
 
+// One ID register, or -1 if the sensor does not answer. OmniVision's newer sensors
+// use 16-bit register addresses, everything else 8-bit.
+static int read_register(uint8_t address, uint16_t reg, bool wide) {
+  Wire.beginTransmission(address);
+  if (wide) Wire.write(reg >> 8);
+  Wire.write(reg & 0xff);
+  if (Wire.endTransmission() != 0 || Wire.requestFrom(address, (uint8_t)1) != 1) return -1;
+  return Wire.read();
+}
+
+// What answers on the camera's control bus, with its ID registers; empty if nothing does.
+static String describe_sensor() {
+  ledcAttach(PIN_XCLK, 20000000, 1);  // sensors need their clock running to answer
+  ledcWrite(PIN_XCLK, 1);
+  delay(20);
+  Wire.begin(PIN_SIOD, PIN_SIOC, 100000);
+  String found;
+  for (uint8_t address = 0x08; address < 0x78; address++) {
+    Wire.beginTransmission(address);
+    if (Wire.endTransmission() != 0) continue;
+    char line[96];
+    snprintf(line, sizeof(line), " addr 0x%02x: 0a/0b=%x/%x f0/f1=%x/%x 300a/300b=%x/%x", address,
+             read_register(address, 0x0a, false), read_register(address, 0x0b, false),
+             read_register(address, 0xf0, false), read_register(address, 0xf1, false),
+             read_register(address, 0x300a, true), read_register(address, 0x300b, true));
+    found += line;
+  }
+  Wire.end();
+  ledcDetach(PIN_XCLK);
+  return found;
+}
+
 static bool init_camera() {
   camera_config_t config = {};
   config.ledc_channel = LEDC_CHANNEL_0;
@@ -102,8 +135,11 @@ static bool init_camera() {
   }
   esp_err_t err = esp_camera_init(&config);
   if (err != ESP_OK) {
-    camera_problem = "The camera sensor did not start (" + String(esp_err_to_name(err)) +
-                     "). Check that the ribbon and the Sense board are fully seated.";
+    // The driver gives the same error for "no sensor" and "unknown sensor", so look.
+    String sensor = describe_sensor();
+    camera_problem = sensor.length()
+                         ? "The camera sensor did not start (" + String(esp_err_to_name(err)) + "). On its bus:" + sensor
+                         : String("No camera sensor answers. Reseat the camera ribbon and the Sense board on the XIAO.");
     Serial.printf("camera: init failed 0x%x (is the camera board seated?)\n", err);
     return false;
   }
