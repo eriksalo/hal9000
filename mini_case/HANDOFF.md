@@ -18,6 +18,7 @@ assembly steps and the camera-fit notes; read it first.
 |---|---|
 | `shell` | silver frame; panels drop in from the front onto a ledge and snap |
 | `faceplate` | black; dome hole, flange ring, holder posts, mic holes, tilted camera pocket |
+| `eyering` | silver ring on the faceplate front around the eye; three glued pegs |
 | `grill` | perforated speaker panel |
 | `holder` | cylinder that carries the display and presses the dome flange to the faceplate |
 | `camclip` | strap across the back of the camera head; holds the lens on its own |
@@ -65,7 +66,8 @@ Check after every change:
 
 - Shell walls 2.5 mm seen from the front, panels sunk 1 mm; thicker behind is fine.
 - Faceplate is solid: no recess for the HAL 9000 label (`label_depth = 0`).
-- No bezel. Dome hole is exactly 50.0 mm; a 1.5 mm ring on the back locates the 56 mm flange; the
+- Silver ring around the eye (asked for 2026-12-23, replaces the earlier "no bezel"): 67.5 mm, the prop's 96.4 mm scaled.
+  Its 3 mm width is by eye, not from a blueprint (`eye_ring_w`). Mic holes moved out to 36 mm to clear it. Dome hole is exactly 50.0 mm; a 1.5 mm ring on the back locates the 56 mm flange; the
   display (49 mm) sits in a 50 mm bore in the cylindrical holder.
 - Eye centre at 0.26 of the faceplate height, from the film prop's blueprint figures.
 - Speaker (28 x 31 x 16 mm, side tabs) screws from the back into M2.5 heat-set inserts in two shell
@@ -88,7 +90,7 @@ Check after every change:
 - **Shell, faceplate, grill and backplate only fit as a set**: the snap grooves moved with the longer tabs.
 - **`Hal9000 mini.3mf` was updated by swapping meshes into the previous project**, without Bambu Studio;
   it has not been test-sliced. Rebuild it with `--3mf` on the Windows PC.
-- **`Hal9000 mini - 3 plates.3mf` is the one to print**: the same meshes in the owner's three-plate layout and
+- **`Hal9000 mini - 3 plates.3mf` is the one to print**: the current meshes, eye ring included, in the owner's three-plate layout and
   filaments, test-sliced on 2026-12-23 (all plates return code 0, no warnings). Tree supports are on: with them off
   Bambu Studio warns of floating cantilevers on the shell and holder.
 - **Dome hole has no clearance** (50.0 mm, as specified). `dome_hole_dia` opens it up.

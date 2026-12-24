@@ -1,4 +1,4 @@
-"""Parametric mini HAL 9000 case: shell, faceplate, grill, display holder, camera clip and strap, backplate, stand.
+"""Parametric mini HAL 9000 case: shell, faceplate, eye ring, grill, display holder, camera clip and strap, backplate, stand.
 
 Panels, holder and backplate are modelled in print orientation: visible face
 on the bed (z=0), +z toward the back of the case. The shell shares that frame but
@@ -78,6 +78,14 @@ class Params:
     dome_hole_dia: float = 50.0  # through the faceplate; the dome pokes through from behind
     flange_pocket_dia: float = 56.4  # inside of the ring that locates the dome flange
     ring_wall: float = 1.6  # ring on the faceplate back, as tall as the flange is thick
+    # Silver ring on the faceplate front, black plate showing between it and the dome as on the prop.
+    eye_ring_full_dia: float = 96.4  # on the full-size prop; scaled with the case
+    eye_ring_w: float = 3.0
+    eye_ring_t: float = 2.5  # stands this far proud of the faceplate, 1.5 proud of the shell
+    eye_ring_chamfer: float = 0.6
+    eye_ring_pegs: tuple[float, ...] = (90.0, 210.0, 330.0)  # degrees; clear of the holder posts and mic holes
+    eye_ring_peg_dia: float = 2.4
+    eye_ring_peg_fit: float = 0.2  # on the diameter
     display_bore: float = 50.0  # holder bore for the 49 mm display glass
     holder_od: float = 55.6  # rim lands on the dome flange, inside the ring
     holder_preload: float = 0.2  # rim reaches the flange this much before the glass does
@@ -104,7 +112,7 @@ class Params:
 
     # Speaker: body sits against the grill back, side tabs bolt to posts.
     mic_port_dia: float = 2.0
-    mic_port_radius: float = 34.0  # from the eye centre; the ring on the back ends at 29.8
+    mic_port_radius: float = 36.0  # from the eye centre; just outside the silver ring
     # Camera: Seeed XIAO ESP32S3 Sense behind the faceplate, looking through a small
     # hole between the eye and the label, tilted to look up. The whole stack tilts
     # with the lens: camera head in a stepped pocket, expansion board and XIAO behind
@@ -517,6 +525,26 @@ def build_camcradle(p: Params) -> cq.Workplane:
     return strap
 
 
+def eye_ring_dia(p: Params) -> float:
+    return p.eye_ring_full_dia * p.scale
+
+
+def eye_ring_peg_positions(p: Params) -> list[tuple[float, float]]:
+    """Peg centres relative to the eye centre, in the middle of the ring's width."""
+    radius = (eye_ring_dia(p) - p.eye_ring_w) / 2
+    return [(radius * math.cos(math.radians(a)), radius * math.sin(math.radians(a))) for a in p.eye_ring_pegs]
+
+
+def build_eyering(p: Params) -> cq.Workplane:
+    """Trim ring around the eye. Visible face down at z=0; pegs glue into the faceplate from the front."""
+    outer = eye_ring_dia(p)
+    ring = cq.Workplane("XY").circle(outer / 2).circle(outer / 2 - p.eye_ring_w).extrude(p.eye_ring_t)
+    ring = ring.faces("<Z").edges().chamfer(p.eye_ring_chamfer)
+    for x, y in eye_ring_peg_positions(p):
+        ring = ring.union(cyl(p.eye_ring_peg_dia, x, y, p.eye_ring_t - 0.5, p.eye_ring_t + p.panel_t - 0.2))
+    return ring
+
+
 def build_faceplate(p: Params, d: Dims) -> cq.Workplane:
     length = d.face_y1 - d.face_y0 - 2 * p.fit
     ey = d.eye_y
@@ -533,6 +561,8 @@ def build_faceplate(p: Params, d: Dims) -> cq.Workplane:
         plate = plate.cut(cyl(p.pilot_dia, px, ey + py, post_top - 8.0, post_top))
     for mx, my in map(eye_to_face, mic_ports(p)):
         plate = plate.cut(cyl(p.mic_port_dia, mx, ey + my, 0, p.panel_t))
+    for x, y in eye_ring_peg_positions(p):
+        plate = plate.cut(cyl(p.eye_ring_peg_dia + p.eye_ring_peg_fit, x, ey + y, 0, p.panel_t))
     plate = plate.union(camera_mount(p, d)).cut(camera_cuts(p, d))
     label_w, label_h = p.label_full_w * p.scale, p.label_full_h * p.scale
     margin = label_margin(p, d.panel_w)
@@ -664,6 +694,7 @@ def build_assembly(p: Params, d: Dims, parts: dict[str, cq.Workplane]) -> dict[s
         "stand": parts["stand"],
         "shell": parts["shell"],
         "faceplate": parts["faceplate"].translate(face_origin),
+        "eyering": parts["eyering"].translate((eye[0], eye[1], p.recess - p.eye_ring_t)),
         "grill": parts["grill"].translate((0, d.grill_y0 + p.fit, p.recess)),
         "holder": parts["holder"].rotate((0, 0, 0), (0, 0, 1), 180).translate((eye[0], eye[1], p.recess + d.glass_z)),
         # strap behind the XIAO, lips pointing forward
@@ -678,6 +709,7 @@ def build_assembly(p: Params, d: Dims, parts: dict[str, cq.Workplane]) -> dict[s
 def report(p: Params, d: Dims) -> None:
     log.info(f"shell      {d.width:.1f} x {d.length:.1f} x {p.depth:.1f} mm, walls {p.trim:.1f} front / {p.trim + p.ledge:.1f} back")
     log.info(f"faceplate  {d.panel_w - 2 * p.fit:.1f} x {d.face_y1 - d.face_y0 - 2 * p.fit:.1f}, sunk {p.recess:.1f}")
+    log.info(f"eye ring   {eye_ring_dia(p):.1f} outside, {eye_ring_dia(p) - 2 * p.eye_ring_w:.1f} inside, {p.eye_ring_t - p.recess:.1f} proud of the shell")
     label_w = p.label_full_w * p.scale
     log.info(f"label      {label_w:.1f} x {p.label_full_h * p.scale:.1f} {'recess' if p.label_depth > 0 else 'area (no recess)'}, {(d.panel_w - 2 * p.fit - label_w) / 2:.2f} from top and sides")
     log.info(f"grill      {d.panel_w - 2 * p.fit:.1f} x {d.grill_y1 - d.grill_y0 - 2 * p.fit:.1f}, sunk {p.recess:.1f}")
@@ -735,6 +767,7 @@ BED_LAYOUT: dict[str, tuple[int, float, float, float]] = {
     "holder": (0, 150.0, 150.0, 0.0),
     "camcradle": (0, 215.0, 140.0, 90.0),
     "camclip": (0, 215.0, 95.0, 90.0),
+    "eyering": (0, 150.0, 218.0, 0.0),
     "backplate": (1, 66.0, 128.0, 0.0),
     "faceplate": (1, 150.0, 128.0, 0.0),
     "grill": (1, 217.0, 128.0, 90.0),
@@ -876,6 +909,7 @@ def main() -> None:
     parts = {
         "shell": build_shell(p, d),
         "faceplate": build_faceplate(p, d),
+        "eyering": build_eyering(p),
         "grill": build_grill(p, d),
         "holder": build_holder(p),
         "camcradle": build_camcradle(p),
