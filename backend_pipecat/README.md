@@ -241,6 +241,10 @@ docker compose --profile tunnel up -d     # adds cloudflared once TUNNEL_TOKEN i
   WebSocket URL and token. Paired devices are stored in `<MEMORY_DIR>/devices.json`.
 - Firmware that sends `features.hal_eye: true` in its hello also receives the eye stream
   (`hal/display_stream.py` messages wrapped as `{"type": "hal_eye", "payload": {...}}`).
+- From firmware 2.7.0 the mini also keeps a standing eye link (`/hal/eye/v1/`,
+  `hal/device/eye_link.py`), so the dashboard's Eye buttons work outside conversations. HAL
+  tells it when a face is in view; the mini listens for sound itself and goes dark after
+  `EYE_BLANK_SECS` (300; 0 = never) with neither. A face, a sound or a dashboard click wakes it.
 
 ## Legacy
 
@@ -252,4 +256,5 @@ reference only.
 
 Put its app image at `data/firmware/hal-mini.bin` on the headless host. At its next boot the
 mini asks HAL for settings, sees a newer version and installs it. The version is the one built
-into the image (`PROJECT_VER`), so raise it for every release.
+into the image (`PROJECT_VER`), so raise it for every release. From 2.7.0 on, the **Restart**
+button in the dashboard's Devices panel does this without touching the mini.
