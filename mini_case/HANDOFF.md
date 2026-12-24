@@ -24,7 +24,7 @@ assembly steps and the camera-fit notes; read it first.
 | `camclip` | strap across the back of the camera head; holds the lens on its own |
 | `camcradle` | strap across the back of the camera's XIAO board (name kept from an earlier cradle) |
 | `backplate` | snap-on back with vent slots |
-| `stand` | tray with a 2 mm pocket, leans the case back 15 degrees |
+| `stand` | solid 110 mm square base with an upright cradle: two back fins, two front corner rails |
 
 Outputs are in `out/`: `Hal9000 mini - <part>.step/.stl` and `Hal9000 mini.3mf` (Bambu P1S project,
 two plates: silver + hidden parts, black panels). All are committed.
@@ -48,8 +48,8 @@ Tools used on the Windows PC:
 Check after every change:
 
 1. CadQuery `isValid()` and one solid per part.
-2. Pairwise intersection of the assembled parts (`build_assembly`); the stand is drawn untilted
-   there, so leave it out.
+2. Pairwise intersection of the assembled parts (`build_assembly`); the stand has its own
+   frame (Z up), so leave it out or stand the case up in it at `stand_seat_z`.
 3. Test slice: `bambu-studio.exe --slice 0 --outputdir check --export-3mf check.3mf "Hal9000 mini.3mf"`
    and read `check/result.json` for `return_code 0`.
 
@@ -76,6 +76,8 @@ Check after every change:
 - Cables leave through a slot in the side wall near the bottom, right-hand side seen from the front.
 - Camera lens looks up 20 degrees; the owner likes the pocket on the faceplate and wants the lens
   held by its own bolt-on clip.
+- The stand holds the case upright (asked for 2026-12-24, replaces the 15 degree lean, which tipped too easily).
+  It is printed solid for weight.
 - Parts are named `Hal9000 mini - <part>`.
 
 ## Things that are tight or unverified
@@ -100,7 +102,8 @@ Check after every change:
   narrowest point, and share one 12.5 x 6.2 mm exit slot. Untested with real cables.
 - Snap-tab fits (0.6 mm bump, 0.2 mm clearance), the 4.0 mm insert holes and the mic sound path are
   untested.
-- `preview_stand*.png` and `preview_back.png` predate the eye move and the 23 mm depth; the others are current.
+- The camera now looks up 20 degrees in all, not 35 as on the leaning stand; not tried from a desk.
+- `preview_back.png` predates the eye move and the 23 mm depth; the others are current.
 
 ## Reference files (not in the repo)
 

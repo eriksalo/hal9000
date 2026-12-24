@@ -188,17 +188,25 @@ class Params:
     usb_notch_y: float = 12.0  # slot centre above the case bottom
     usb_side: int = -1  # -1 = right-hand side seen from the front, +1 = left
 
-    # Stand: low tray the case bottom drops into, with a fin behind it.
-    stand_lean: float = 15.0  # degrees the case leans back
-    stand_recess: float = 2.0  # how deep the case sits in the pocket
-    stand_fin_t: float = 4.0
-    stand_fin_gap: float = 48.0  # open middle between the two fins, for the backplate vents
-    stand_fit: float = 0.3
-    stand_floor: float = 2.5
+    # Stand: a heavy base with an upright cradle. The case slides in from above, between two
+    # fins behind it and two rails that wrap its front corners over the silver edge only.
+    # Print it solid (100% infill): its weight is what keeps the case from tipping.
+    stand_w: float = 110.0
+    stand_l: float = 110.0  # front to back, centred on the case's own weight
+    stand_mid: float = 13.0  # base centre behind the case front, under the combined weight
+    stand_t: float = 7.0
+    stand_corner: float = 12.0  # base corner radius
+    stand_bevel: float = 2.0
+    stand_recess: float = 2.0  # how deep the case bottom sits in the base, below the grill
+    stand_fit: float = 0.3  # clearance per side across the case
+    stand_fit_depth: float = 0.2  # clearance per side front to back; sets how much the case can rock
     stand_cheek: float = 3.0
-    stand_fin_h: float = 36.0  # fin top, up the back of the case
-    stand_front: float = 20.0  # reach in front of the case
-    stand_back: float = 72.0  # reach behind the case front
+    stand_rail_h: float = 36.0  # rails and fins, above the case bottom
+    stand_rail_d: float = 14.0  # rails reach this far back; the cable slot starts at 16.8
+    stand_lip: float = 2.2  # rails cover this much of the 2.5 mm front edge
+    stand_fin_t: float = 4.0  # fin depth at the top
+    stand_fin_reach: float = 26.0  # and at the base
+    stand_fin_gap: float = 48.0  # open middle between the two fins, for the backplate vents
 
 
 @dataclass(frozen=True)
@@ -634,44 +642,33 @@ def back_vents(p: Params, d: Dims) -> cq.Workplane:
     return cq.Workplane("XY").pushPoints(centres).slot2D(p.vent_len, p.vent_w).extrude(p.back_t)
 
 
-def stand_point(p: Params, u: float, v: float) -> tuple[float, float]:
-    """Case frame (u back from the case front, v up the case) to the stand's (y, z)."""
-    lean = math.radians(p.stand_lean)
-    return (u * math.cos(lean) + v * math.sin(lean), stand_seat_z(p) - u * math.sin(lean) + v * math.cos(lean))
-
-
 def build_stand(p: Params, d: Dims) -> cq.Workplane:
-    """Table stand. Frame: X across, Y front(-) to back(+), Z up from the table.
+    """Upright table stand. Frame: X across, Y=0 at the case front and + toward its back, Z up from the table."""
+    seat = stand_seat_z(p)
+    top = seat + p.stand_rail_h
+    inner = d.width / 2 + p.stand_fit
+    outer = inner + p.stand_cheek
+    front, back = -p.stand_fit_depth, p.depth + p.back_t + p.stand_fit_depth
+    sunk = p.stand_t - 1.0  # rails and fins start inside the base
 
-    The case (with backplate) sits `stand_recess` deep in a tilted pocket and leans
-    on two fins behind it. The fins leave the middle open for the backplate vents,
-    and the rim stays below the side cable slot.
-    """
-    case_t = p.depth + p.back_t
-    u_back = case_t + p.stand_fit
-    half_w = d.width / 2 + p.stand_fit + p.stand_cheek
-    rim_back = stand_point(p, u_back, p.stand_recess)
-    profile = [
-        (-p.stand_front, 0.0),
-        (-p.stand_front, p.stand_floor),
-        stand_point(p, -p.stand_fit - p.stand_cheek, p.stand_recess),
-        rim_back,
-        stand_point(p, u_back, p.stand_fin_h),
-        stand_point(p, u_back + p.stand_fin_t, p.stand_fin_h),
-        (p.stand_back, p.stand_floor),
-        (p.stand_back, 0.0),
-    ]
-    body = cq.Workplane("YZ").polyline(profile).close().extrude(half_w, both=True).edges("|Z").fillet(4.0)
-    pocket = box(-d.width / 2 - p.stand_fit, d.width / 2 + p.stand_fit, -p.stand_fit, u_back, 0, 300.0)
-    pocket = pocket.rotate((0, 0, 0), (1, 0, 0), -p.stand_lean).translate((0, 0, stand_seat_z(p)))
-    half_gap = p.stand_fin_gap / 2
-    vent_gap = box(-half_gap, half_gap, rim_back[0], p.stand_back + 1.0, p.stand_floor, 300.0)
-    return body.cut(pocket).cut(vent_gap)
+    base = box(-p.stand_w / 2, p.stand_w / 2, p.stand_mid - p.stand_l / 2, p.stand_mid + p.stand_l / 2, 0, p.stand_t)
+    base = base.edges("|Z").fillet(p.stand_corner).faces(">Z").edges().chamfer(p.stand_bevel)
+    base = base.cut(box(-inner, inner, front, back, seat, p.stand_t))
+
+    fin_profile = [(back, sunk), (back, top), (back + p.stand_fin_t, top), (back + p.stand_fin_reach, p.stand_t), (back + p.stand_fin_reach, sunk)]
+    fin = cq.Workplane("YZ").polyline(fin_profile).close().extrude(outer - p.stand_fin_gap / 2).translate((p.stand_fin_gap / 2, 0, 0))
+
+    rail = box(d.width / 2 - p.stand_lip, outer, front - p.stand_cheek, p.stand_rail_d, sunk, top)
+    rail = rail.edges("|Z and >X and <Y").fillet(p.stand_cheek)
+    rail = rail.cut(box(0, inner, front, 100.0, 0, top))
+
+    half = fin.union(rail)
+    return base.union(half).union(half.mirror("YZ"))
 
 
 def stand_seat_z(p: Params) -> float:
-    """Height of the case's front-bottom edge above the table."""
-    return p.stand_floor + (p.depth + p.back_t + p.stand_fit) * math.sin(math.radians(p.stand_lean))
+    """Height of the case bottom above the table."""
+    return p.stand_t - p.stand_recess
 
 
 def build_assembly(p: Params, d: Dims, parts: dict[str, cq.Workplane]) -> dict[str, cq.Workplane]:
@@ -751,10 +748,10 @@ PLATE_PITCH = 256.0 * 1.2  # Bambu Studio's spacing between plate origins
 # front is the P1S purge exclusion zone.
 BED_LAYOUT: dict[str, tuple[int, float, float, float]] = {
     "shell": (0, 66.0, 128.0, 0.0),
-    "stand": (0, 160.0, 60.0, 0.0),
-    "holder": (0, 150.0, 150.0, 0.0),
+    "stand": (0, 170.0, 62.0, 0.0),
+    "holder": (0, 150.0, 155.0, 0.0),
     "camcradle": (0, 215.0, 140.0, 90.0),
-    "camclip": (0, 215.0, 95.0, 90.0),
+    "camclip": (0, 236.0, 95.0, 90.0),
     "eyering": (0, 150.0, 218.0, 0.0),
     "backplate": (1, 66.0, 128.0, 0.0),
     "faceplate": (1, 150.0, 128.0, 0.0),
