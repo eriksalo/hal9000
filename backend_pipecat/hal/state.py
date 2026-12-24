@@ -41,6 +41,8 @@ class HALState:
     gaze: tuple[float, float] | None = None
     gaze_at: float = 0.0
     gaze_hold_secs: float = 2.5
+    # When any face, known or not, was last in view (monotonic).
+    face_seen_at: float = float("-inf")
     # Dashboard debug overrides for the eye (see hal/eye_debug.py); {} = normal.
     eye_debug: dict = field(default_factory=dict)
     # Last one-shot eye action as (sequence, name); each stream sends a new one once.

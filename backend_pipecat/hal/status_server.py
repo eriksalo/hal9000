@@ -19,6 +19,7 @@ Endpoints (compatible with the firmware in ``esp32_display/``):
     GET  /api/hal/devices               -> paired devices and devices waiting to pair (headless)
     POST /api/hal/devices/approve {"code": ...} -> pair the device showing that code
     POST /api/hal/devices/forget {"device_id": ...} -> unpair a device
+    POST /api/hal/devices/restart {"device_id": ...} -> reboot a device over its eye link (installs new firmware)
     POST /api/hal/start  {"name": ...}  -> start a conversation manually
     POST /api/hal/end                   -> end the active conversation
 """
@@ -35,6 +36,7 @@ from aiohttp import web
 from loguru import logger
 
 from hal.display_stream import TICK_SECS, DisplayStream
+from hal.device.registry import normalize_device_id
 from hal.eye_debug import ACTIONS, EyeDebugError, options, sanitize_eye_debug
 
 if TYPE_CHECKING:
@@ -376,6 +378,10 @@ async function loadDevices(){
       const meta=document.createElement('div'); meta.className='meta'; meta.textContent=a.board||''; row.appendChild(meta);
       meta.textContent=[a.board, a.ip, a.firmware&&('v'+a.firmware)].filter(Boolean).join('  •  ');
       row.appendChild(badge('', deviceState(a), a.online ? '#39d353' : '#999'));
+      if(a.eye_link){
+        const rst=document.createElement('button'); rst.textContent='Restart'; rst.title='Also installs new firmware, if there is any';
+        rst.onclick=()=>restartDevice(a.device_id); row.appendChild(rst);
+      }
       const del=document.createElement('button'); del.className='btn-del'; del.textContent='Forget';
       del.onclick=()=>forgetDevice(a.device_id); row.appendChild(del);
       box.appendChild(row);
@@ -389,6 +395,10 @@ async function pairDevice(){
   flash(r.ok ? 'Paired '+d.device_id : (d.error||'pairing failed'));
   if(r.ok) $('pairCode').value='';
   loadDevices();
+}
+async function restartDevice(id){
+  const r=await fetch('/api/hal/devices/restart',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({device_id:id})});
+  const d=await r.json(); flash(r.ok ? 'Restarting' : (d.error||'restart failed'));
 }
 async function forgetDevice(id){
   if(!confirm('Forget device '+id+'?\n\nIt will have to be paired again.')) return;
@@ -416,10 +426,13 @@ function eyeShow(d){
   document.querySelectorAll('.eyebtns button[data-preset]').forEach(b=>b.classList.toggle('on', b.dataset.preset===cur));
   document.querySelectorAll('.eyebtns button[data-state]').forEach(b=>b.classList.toggle('on', b.dataset.state===st));
   const s=d.stats||{};
+  if(d.linked===false){ $('eyestats').innerHTML='<span style="color:var(--red)">The eye is not connected, so these buttons do nothing yet.</span>'; return; }
   if(s.fps!=null){
     const stale=s.age_s!=null && s.age_s>3;
     $('eyestats').innerHTML=(stale?'<span style="color:var(--red)">stale '+s.age_s+'s</span> · ':'')+
       'fps <b>'+s.fps+'</b> · blinks <b>'+s.blinks+'</b> · flickers <b>'+s.flicks+'</b>'+
+      (s.asleep?' · <span style="color:var(--amber)">dark: nothing seen or heard</span>':'')+
+      (s.heard_s!=null?' · last sound <b>'+s.heard_s+' s</b> ago':'')+
       (cur===null?' · <span style="color:var(--amber)">custom overrides</span>':'');
   }
 }
@@ -467,6 +480,7 @@ def create_status_app(ctx: "AppContext") -> web.Application:
             web.get("/api/hal/devices", _devices),
             web.post("/api/hal/devices/approve", _device_approve),
             web.post("/api/hal/devices/forget", _device_forget),
+            web.post("/api/hal/devices/restart", _device_restart),
             web.post("/api/hal/start", _start),
             web.post("/api/hal/wake/training", _wake_training),
             web.get("/api/hal/wake/training", _wake_training_peak),
@@ -561,7 +575,7 @@ async def _status(request: web.Request) -> web.Response:
     payload["known_faces"] = ctx.recognizer.known_names() if ctx.recognizer else []
     payload["esp32"] = ctx.esp32_info()
     payload["camera"] = ctx.camera_info()
-    payload["devices"] = ctx.devices.approved() if ctx.devices else []
+    payload["devices"] = _device_list(ctx)
     payload["services"] = ctx.service_profile_info()
     return web.json_response(payload)
 
@@ -632,11 +646,20 @@ async def _gaze(request: web.Request) -> web.Response:
     return web.json_response({"gaze": [x, y]})
 
 
+def _device_list(ctx: "AppContext") -> list[dict]:
+    if ctx.devices is None:
+        return []
+    return [{**d, "eye_link": d["device_id"] in ctx.eye_links} for d in ctx.devices.approved()]
+
+
 def _eye_payload(ctx: "AppContext") -> dict:
     stats = dict(ctx.state.eye_stats)
     at = stats.pop("at", None)
     stats["age_s"] = round(time.time() - at, 1) if at else None
-    return {"debug": ctx.state.eye_debug, "stats": stats, "options": options()}
+    payload = {"debug": ctx.state.eye_debug, "stats": stats, "options": options()}
+    if ctx.config.headless:
+        payload["linked"] = any(d["eye_link"] for d in _device_list(ctx))
+    return payload
 
 
 async def _eye_get(request: web.Request) -> web.Response:
@@ -680,7 +703,7 @@ async def _devices(request: web.Request) -> web.Response:
     ctx: AppContext = request.app["ctx"]
     if ctx.devices is None:
         return web.json_response({"enabled": False, "approved": [], "pending": []})
-    return web.json_response({"enabled": True, "approved": ctx.devices.approved(), "pending": ctx.devices.pending()})
+    return web.json_response({"enabled": True, "approved": _device_list(ctx), "pending": ctx.devices.pending()})
 
 
 async def _device_approve(request: web.Request) -> web.Response:
@@ -693,6 +716,18 @@ async def _device_approve(request: web.Request) -> web.Response:
     if device_id is None:
         return web.json_response({"error": "no device is showing that code"}, status=404)
     return web.json_response({"ok": True, "device_id": device_id})
+
+
+async def _device_restart(request: web.Request) -> web.Response:
+    ctx: AppContext = request.app["ctx"]
+    body = await request.json() if request.can_read_body else {}
+    device_id = normalize_device_id(str(body.get("device_id", "")))
+    if ctx.state.in_conversation:
+        return web.json_response({"error": "HAL is in a conversation"}, status=409)
+    if not await ctx.eye_links.restart(device_id):
+        return web.json_response({"error": "device is not connected"}, status=409)
+    logger.info(f"Device {device_id} told to restart")
+    return web.json_response({"restarting": device_id})
 
 
 async def _device_forget(request: web.Request) -> web.Response:

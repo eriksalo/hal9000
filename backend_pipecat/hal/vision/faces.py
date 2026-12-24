@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import json
 import threading
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
 from loguru import logger
+
+from hal.vision.detector import FaceLocation, load_detector
 
 try:
     import face_recognition
@@ -17,13 +21,29 @@ except ImportError:
     face_recognition = None
     FACE_RECOGNITION_AVAILABLE = False
 
-FaceLocation = tuple[int, int, int, int]  # top, right, bottom, left
 UNKNOWN = "Unknown"
+# A face turned away from the camera matches its owner poorly. While it stays
+# where a recognised face just was, and is still a near match, it keeps the name.
+KEEP_NAME_SECS = 5.0
+KEEP_NAME_MARGIN = 0.12
+
+
+def _is_same_place(a: FaceLocation, b: FaceLocation) -> bool:
+    """Whether two boxes are less than about one face apart."""
+    reach = max(a[2] - a[0], b[2] - b[0])
+    return (
+        abs((a[0] + a[2]) - (b[0] + b[2])) / 2 <= reach
+        and abs((a[1] + a[3]) - (b[1] + b[3])) / 2 <= reach
+    )
 
 
 class FaceRecognizer:
-    def __init__(self, database_path: Path, *, tolerance: float = 0.6):
+    def __init__(self, database_path: Path, *, tolerance: float = 0.6, clock: Callable[[], float] = time.monotonic):
         self.database_path = database_path
+        self._clock = clock
+        self._recent: dict[str, tuple[FaceLocation, float]] = {}  # name -> where and when last seen
+        self._detector = load_detector() if FACE_RECOGNITION_AVAILABLE else None
+        self._detector_lock = threading.Lock()
         self.tolerance = tolerance
         self._known: dict[str, np.ndarray] = {}
         self._lock = threading.Lock()
@@ -85,7 +105,11 @@ class FaceRecognizer:
         if not FACE_RECOGNITION_AVAILABLE:
             return []
         rgb = np.ascontiguousarray(frame_bgr[:, :, ::-1])
-        locations = face_recognition.face_locations(rgb)
+        if self._detector is not None:
+            with self._detector_lock:
+                locations = self._detector.locations(frame_bgr)
+        else:
+            locations = face_recognition.face_locations(rgb)
         encodings = face_recognition.face_encodings(rgb, locations)
         return list(zip(encodings, locations))
 
@@ -101,4 +125,26 @@ class FaceRecognizer:
 
     def recognize(self, frame_bgr: np.ndarray) -> list[tuple[str, FaceLocation, np.ndarray]]:
         """Return ``(name, location, encoding)`` for every face in the frame."""
-        return [(self.identify(enc), loc, enc) for enc, loc in self.detect(frame_bgr)]
+        found = [(self.identify(enc), loc, enc) for enc, loc in self.detect(frame_bgr)]
+        return self._keep_names(found)
+
+    def _keep_names(self, found: list[tuple[str, FaceLocation, np.ndarray]]) -> list[tuple[str, FaceLocation, np.ndarray]]:
+        """Carry a recognised name over frames where the face alone does not match well enough."""
+        now = self._clock()
+        with self._lock:
+            known = dict(self._known)
+        self._recent = {n: r for n, r in self._recent.items() if n in known and now - r[1] <= KEEP_NAME_SECS}
+        taken = {name for name, _, _ in found if name != UNKNOWN}
+        out = []
+        for name, location, encoding in found:
+            if name == UNKNOWN:
+                for candidate, (last_location, _) in self._recent.items():
+                    if candidate in taken or not _is_same_place(location, last_location):
+                        continue
+                    if np.linalg.norm(known[candidate] - encoding) <= self.tolerance + KEEP_NAME_MARGIN:
+                        name = candidate
+                        taken.add(name)
+                        break
+            out.append((name, location, encoding))
+        self._recent |= {name: (location, now) for name, location, _ in out if name != UNKNOWN}
+        return out

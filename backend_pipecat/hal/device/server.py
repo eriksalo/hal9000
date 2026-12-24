@@ -7,6 +7,7 @@
     POST /camera/v1/frame        one JPEG from the device's camera board (same bearer
                                  token); the reply says when to send the next. With an
                                  X-Camera-Error header and no body: why there is none
+    GET  /hal/eye/v1/            the eye's own standing WebSocket (hal/device/eye_link.py)
     GET  /firmware/<board>.bin   the image an approved device was told to update to
 
 A new device is approved by typing the code it shows into the LAN dashboard.
@@ -26,6 +27,7 @@ import contextlib
 import json
 import time
 import uuid
+from collections.abc import Callable
 from datetime import datetime
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
@@ -33,6 +35,7 @@ from zoneinfo import ZoneInfo
 from aiohttp import WSMsgType, web
 from loguru import logger
 
+from hal.device.eye_link import EYE_PATH, eye_ws
 from hal.device.firmware import FIRMWARE_PATH
 from hal.device.protocol import (
     DeviceHello,
@@ -49,6 +52,7 @@ from hal.device.protocol import (
     token_ok,
     tts_message,
 )
+from hal.device.registry import normalize_device_id
 from hal.device.transport import DeviceLink, DeviceTransport
 from hal.display_stream import TICK_SECS, DisplayStream
 from hal.state import HALState
@@ -77,6 +81,7 @@ def create_device_app(ctx: "AppContext") -> web.Application:
         [
             web.get(DEVICE_PATH, _device_ws),
             web.get(DEVICE_PATH.rstrip("/"), _device_ws),
+            web.get(EYE_PATH, eye_ws),
             web.post(OTA_PATH, _ota),
             web.post(OTA_PATH.rstrip("/"), _ota),
             web.post(OTA_PATH + "activate", _ota_activate),
@@ -242,7 +247,7 @@ async def _device_ws(request: web.Request) -> web.StreamResponse:
     )
 
     reader = asyncio.create_task(link.read(), name="hal-device-reader")
-    mirror = asyncio.create_task(_mirror_state(link, ctx.state), name="hal-device-mirror")
+    mirror = asyncio.create_task(_mirror_state(link, ctx.state, has_eye_link=lambda: normalize_device_id(device_id) in ctx.eye_links), name="hal-device-mirror")
     finished = asyncio.create_task(ctx.wait_for_session(), name="hal-device-session")
     try:
         await asyncio.wait({reader, finished}, return_when=asyncio.FIRST_COMPLETED)
@@ -263,10 +268,13 @@ async def _device_ws(request: web.Request) -> web.StreamResponse:
     return ws
 
 
-async def _mirror_state(link: DeviceLink, state: HALState) -> None:
+async def _mirror_state(
+    link: DeviceLink, state: HALState, *, has_eye_link: Callable[[], bool] = lambda: False
+) -> None:
     """Keep the device's screen in step with HAL, and the connection alive.
 
-    HAL firmware gets the full eye stream (same messages as the big eye). Any
+    HAL firmware gets the full eye stream (same messages as the big eye), unless
+    it already has it over its own eye link. Any
     firmware gets the emotion, what HAL heard, and what HAL is saying, in the
     stock xiaozhi messages.
     """
@@ -279,7 +287,8 @@ async def _mirror_state(link: DeviceLink, state: HALState) -> None:
         now = time.monotonic()
         if stream is not None:
             for message in stream.messages(now):
-                await link.send_json(eye_message(message))
+                if not has_eye_link():
+                    await link.send_json(eye_message(message))
         emotion = state.display_payload()["emotion"]
         if emotion != last_emotion or now - last_emotion_at >= KEEPALIVE_SECS:
             last_emotion, last_emotion_at = emotion, now

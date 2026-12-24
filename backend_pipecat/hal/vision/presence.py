@@ -103,9 +103,9 @@ class PresenceMonitor:
             await asyncio.sleep(self.config.detection_interval_secs)
 
     async def _report(self, detections: list[tuple[str, FaceLocation]], width: int, height: int) -> None:
+        event = self.tracker.update(detections)
         for detections_callback in self._detection_callbacks:
             detections_callback(detections, width, height)
-        event = self.tracker.update(detections)
         if event:
             logger.info(f"Presence: arrived={event.arrived} departed={event.departed}")
             for callback in self._callbacks:

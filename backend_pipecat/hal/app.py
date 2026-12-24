@@ -27,6 +27,7 @@ from hal.services.volume import VolumeControl
 from hal.state import HALState
 from hal.vision.faces import UNKNOWN
 from hal.vision.gaze import gaze_target
+from hal.device.eye_link import EyeLinks
 from hal.device.firmware import FirmwareStore
 from hal.display_serial import DisplaySerialLink
 from hal.vision.tracker import PresenceEvent
@@ -112,6 +113,7 @@ class AppContext:
         self._esp32_last_seen: tuple[str, float] | None = None
         self._camera_viewed_at = float("-inf")
         self.firmware = FirmwareStore(config.server.firmware_dir)
+        self.eye_links = EyeLinks()
         self.current_profile: ServiceProfile | None = None
         self._offline_announced_at = float("-inf")
         self._display_name_until = 0.0
@@ -267,12 +269,17 @@ class AppContext:
     # ---- presence --------------------------------------------------------------------
 
     def _on_detections(self, detections: list, width: int, height: int) -> None:
-        """Point the eye at whoever HAL is talking to, else at the nearest face."""
+        """Point the eye at whoever HAL is talking to, else at the nearest face; note who is here."""
+        if detections:
+            self.state.face_seen_at = time.monotonic()
+        if self.presence:
+            # Every frame, not only on arrivals: someone back within the greeting
+            # cooldown is present without having "arrived" again.
+            self.state.people_present = self.presence.tracker.present()
         self.state.set_gaze(gaze_target(detections, width, height, prefer=self.state.person))
 
     async def _on_presence(self, event: PresenceEvent) -> None:
         tracker = self.presence.tracker if self.presence else None
-        self.state.people_present = tracker.present() if tracker else []
 
         session = self.session
         if session is None:

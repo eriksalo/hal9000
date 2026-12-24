@@ -33,6 +33,7 @@ from pipecat.pipeline.task import PipelineParams, PipelineTask  # noqa: E402
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor  # noqa: E402
 
 from hal.config import HALConfig, LLMConfig, ServerConfig, apply_headless  # noqa: E402
+from hal.device.eye_link import EyeLinks
 from hal.device.firmware import FirmwareStore  # noqa: E402
 from hal.device.opus import OpusDecoder, OpusEncoder  # noqa: E402
 from hal.device.registry import DeviceRegistry  # noqa: E402
@@ -106,6 +107,7 @@ class FakeContext:
     def __init__(self, registry_path) -> None:
         self.devices = DeviceRegistry(registry_path)
         self.firmware = FirmwareStore(None)
+        self.eye_links = EyeLinks()
         base = HALConfig(llm=LLMConfig(api_key="sk-test"), server=ServerConfig(device_token=TOKEN), default_person="Erik")
         self.config = apply_headless(base)
         self.state = HALState()

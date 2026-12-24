@@ -206,6 +206,8 @@ class ServerConfig:
     device_public_url: str = ""
     # App images offered to devices at boot, as <board>.bin (hal/device/firmware.py). None = no updates.
     firmware_dir: Path | None = None
+    # A device's eye goes dark after this long with nobody in view and nothing heard. 0 = never.
+    eye_blank_secs: int = 300
 
 
 @dataclass(frozen=True)
@@ -397,6 +399,7 @@ def load_config(dotenv_path: Path | None = None) -> HALConfig:
             device_ids=tuple(d.strip() for d in _env("DEVICE_IDS").split(",") if d.strip()),
             device_public_url=_env("DEVICE_PUBLIC_URL"),
             firmware_dir=Path(_env("FIRMWARE_DIR")) if _env("FIRMWARE_DIR") else None,
+            eye_blank_secs=max(0, _env_int("EYE_BLANK_SECS", 300)),
         ),
         wake=WakeConfig(
             enabled=_env_bool("WAKE_ENABLED", True),
