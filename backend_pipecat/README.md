@@ -243,8 +243,9 @@ docker compose --profile tunnel up -d     # adds cloudflared once TUNNEL_TOKEN i
   (`hal/display_stream.py` messages wrapped as `{"type": "hal_eye", "payload": {...}}`).
 - From firmware 2.7.0 the mini also keeps a standing eye link (`/hal/eye/v1/`,
   `hal/device/eye_link.py`), so the dashboard's Eye buttons work outside conversations. HAL
-  tells it when a face is in view; the mini listens for sound itself and goes dark after
-  `EYE_BLANK_SECS` (300; 0 = never) with neither. A face, a sound or a dashboard click wakes it.
+  tells it when a face is in view; the mini hears the wake word itself and turns its screen off after
+  `EYE_BLANK_SECS` (300; 0 = never) with neither. A face, the wake word or a dashboard click
+  turns it back on at full brightness (firmware 2.8.0; 2.7 woke to any sound).
 
 ## Legacy
 

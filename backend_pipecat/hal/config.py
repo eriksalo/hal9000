@@ -206,7 +206,7 @@ class ServerConfig:
     device_public_url: str = ""
     # App images offered to devices at boot, as <board>.bin (hal/device/firmware.py). None = no updates.
     firmware_dir: Path | None = None
-    # A device's eye goes dark after this long with nobody in view and nothing heard. 0 = never.
+    # A device's screen turns off after this long with nobody in view and no wake word. 0 = never.
     eye_blank_secs: int = 300
 
 

@@ -115,3 +115,24 @@ def test_a_reconnect_replaces_the_old_link_and_survives_its_close(tmp_path):
 def test_parse_report_rejects_what_is_not_a_report():
     assert parse_report("[1]") is None
     assert parse_report('{"a": 1.5, "b": NaN, "c": [1]}') == {"a": 1.5}
+
+
+def test_a_recording_reaches_the_device_whole_and_then_plays(tmp_path):
+    ctx = make_ctx(tmp_path)
+    pcm = bytes(range(256)) * 20
+
+    async def steps(client) -> None:
+        assert not await ctx.eye_links.play_test_audio(DEVICE, pcm)
+        async with client.ws_connect(EYE_PATH, headers=HEADERS) as ws:
+            await receive_until(ws, "blank_after")
+            assert await ctx.eye_links.play_test_audio(DEVICE, pcm)
+            received = b""
+            while True:
+                message = await ws.receive(timeout=5)
+                if isinstance(message.data, bytes):
+                    received += message.data
+                elif "play_test" in message.data:
+                    break
+            assert received == pcm
+
+    run(ctx, steps)

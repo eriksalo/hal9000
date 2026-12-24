@@ -6,12 +6,14 @@ The conversation socket only exists while HAL is talking with someone, so
 without this one the dashboard could not reach the eye, nor could HAL tell it
 that someone is in view. HAL sends the eye stream (``hal.display_stream``) and:
 
-    {"blank_after": 300}   go dark after this long with nothing seen or heard; 0 = never
+    {"blank_after": 300}   screen off after this long with nobody seen and no wake word; 0 = never
     {"seen": true}         somebody is in view (repeated while they are)
     {"restart": true}      reboot, which also checks for new firmware
+    {"play_test": true}    hear the recording just sent as binary messages (16 kHz mono
+                           s16le) as if it came from the microphone, to test the wake word
 
-The device listens for sound itself and decides when to go dark. It reports, every
-second or two, ``{"fps", "blinks", "flicks", "asleep", "heard_s", "seen_s", ...}``.
+The device hears the wake word itself and decides when to turn its screen off. It reports, every
+second or two, ``{"fps", "blinks", "flicks", "asleep", "wake_s", "seen_s", ...}``.
 """
 
 from __future__ import annotations
@@ -36,6 +38,8 @@ if TYPE_CHECKING:
 EYE_PATH = "/hal/eye/v1/"
 SEEN_EVERY_SECS = 2.0
 MAX_REPORT_BYTES = 4096
+TEST_CHUNK_BYTES = 2048
+MAX_TEST_AUDIO_BYTES = 16000 * 2 * 6  # what the device has room for
 
 
 class EyeLinks:
@@ -62,6 +66,16 @@ class EyeLinks:
         if ws is None or ws.closed:
             return False
         await ws.send_str(json.dumps({"restart": True}))
+        return True
+
+    async def play_test_audio(self, device_id: str, pcm: bytes) -> bool:
+        """Have the device hear a recording as if its microphone had picked it up."""
+        ws = self._links.get(device_id)
+        if ws is None or ws.closed:
+            return False
+        for start in range(0, len(pcm), TEST_CHUNK_BYTES):
+            await ws.send_bytes(pcm[start : start + TEST_CHUNK_BYTES])
+        await ws.send_str(json.dumps({"play_test": True}))
         return True
 
 
@@ -118,7 +132,7 @@ def _note_report(ctx: "AppContext", device_id: str, remote: str | None, report: 
     ctx.devices.note_seen(device_id, ip=remote)
     asleep = report.get("asleep")
     if asleep is not None and was_asleep is not None and asleep != was_asleep:
-        logger.info("Eye went dark: nothing seen or heard" if asleep else "Eye is awake again")
+        logger.info("Eye screen off: no wake word and nobody in view" if asleep else "Eye screen on again")
 
 
 async def _send(ctx: "AppContext", ws: web.WebSocketResponse) -> None:

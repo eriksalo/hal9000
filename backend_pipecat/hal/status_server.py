@@ -20,6 +20,8 @@ Endpoints (compatible with the firmware in ``esp32_display/``):
     POST /api/hal/devices/approve {"code": ...} -> pair the device showing that code
     POST /api/hal/devices/forget {"device_id": ...} -> unpair a device
     POST /api/hal/devices/restart {"device_id": ...} -> reboot a device over its eye link (installs new firmware)
+    POST /api/hal/devices/test-audio?device_id=... -> the device hears the body (16 kHz mono
+                                           s16le, up to 6 s) as if its microphone had: a wake word test
     POST /api/hal/start  {"name": ...}  -> start a conversation manually
     POST /api/hal/end                   -> end the active conversation
 """
@@ -36,6 +38,7 @@ from aiohttp import web
 from loguru import logger
 
 from hal.display_stream import TICK_SECS, DisplayStream
+from hal.device.eye_link import MAX_TEST_AUDIO_BYTES
 from hal.device.registry import normalize_device_id
 from hal.eye_debug import ACTIONS, EyeDebugError, options, sanitize_eye_debug
 
@@ -431,8 +434,8 @@ function eyeShow(d){
     const stale=s.age_s!=null && s.age_s>3;
     $('eyestats').innerHTML=(stale?'<span style="color:var(--red)">stale '+s.age_s+'s</span> · ':'')+
       'fps <b>'+s.fps+'</b> · blinks <b>'+s.blinks+'</b> · flickers <b>'+s.flicks+'</b>'+
-      (s.asleep?' · <span style="color:var(--amber)">dark: nothing seen or heard</span>':'')+
-      (s.heard_s!=null?' · last sound <b>'+s.heard_s+' s</b> ago':'')+
+      (s.asleep?' · <span style="color:var(--amber)">screen off: no wake word, nobody in view</span>':'')+
+      (s.wake_s!=null?' · last wake word <b>'+s.wake_s+' s</b> ago':'')+
       (cur===null?' · <span style="color:var(--amber)">custom overrides</span>':'');
   }
 }
@@ -481,6 +484,7 @@ def create_status_app(ctx: "AppContext") -> web.Application:
             web.post("/api/hal/devices/approve", _device_approve),
             web.post("/api/hal/devices/forget", _device_forget),
             web.post("/api/hal/devices/restart", _device_restart),
+            web.post("/api/hal/devices/test-audio", _device_test_audio),
             web.post("/api/hal/start", _start),
             web.post("/api/hal/wake/training", _wake_training),
             web.get("/api/hal/wake/training", _wake_training_peak),
@@ -728,6 +732,17 @@ async def _device_restart(request: web.Request) -> web.Response:
         return web.json_response({"error": "device is not connected"}, status=409)
     logger.info(f"Device {device_id} told to restart")
     return web.json_response({"restarting": device_id})
+
+
+async def _device_test_audio(request: web.Request) -> web.Response:
+    ctx: AppContext = request.app["ctx"]
+    device_id = normalize_device_id(request.query.get("device_id", ""))
+    pcm = await request.read()
+    if not pcm or len(pcm) % 2 or len(pcm) > MAX_TEST_AUDIO_BYTES:
+        return web.json_response({"error": "body must be 16 kHz mono s16le, up to 6 s"}, status=400)
+    if not await ctx.eye_links.play_test_audio(device_id, pcm):
+        return web.json_response({"error": "device is not connected"}, status=409)
+    return web.json_response({"playing_secs": len(pcm) / 32000})
 
 
 async def _device_forget(request: web.Request) -> web.Response:
