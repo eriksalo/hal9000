@@ -32,6 +32,8 @@ services:
     ports:
       # Dashboard and status API, for the LAN only. They have no authentication.
       - "${HAL_BIND:-0.0.0.0}:8080:8080"
+      # Same dashboard on the default web port, for http://<name>.local/ (see README).
+      - "${HAL_BIND:-0.0.0.0}:80:8080"
       # Device endpoint (bearer DEVICE_TOKEN), for devices and their camera on the LAN.
       - "${HAL_BIND:-0.0.0.0}:8090:8090"
 
