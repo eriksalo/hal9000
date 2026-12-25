@@ -104,6 +104,15 @@ class Params:
     label_full_h: float = 18.0
     label_depth: float = 0.0  # 0 = solid face, sticker goes on the surface; >0 cuts a recess
 
+    # Jig that places the label: drops into the shell's top corners, on the faceplate.
+    jig_t: float = 2.0  # half sits in the recess, half stands proud
+    jig_bar: float = 10.0  # bar below the label; ends above the camera hole
+    jig_fit: float = 0.2  # clearance per side to the shell
+    jig_window_fit: float = 0.3  # clearance per side around the label
+    jig_chamfer: float = 0.25  # bed-side outer edges, against elephant's foot
+    jig_lead_in: float = 0.6  # top edges of the window; its bottom edge stays sharp to guide the thin sticker
+    jig_grip: tuple[float, float, float] = (24.0, 3.0, 8.0)  # width, thickness, height
+
     grill_hole: float = 1.8
     grill_pitch: float = 3.0
     grill_margin: float = 2.0
@@ -697,6 +706,38 @@ def build_assembly(p: Params, d: Dims, parts: dict[str, cq.Workplane]) -> dict[s
     }
 
 
+def label_size(p: Params) -> tuple[float, float]:
+    return p.label_full_w * p.scale, p.label_full_h * p.scale
+
+
+def build_label_jig(p: Params, d: Dims) -> cq.Workplane:
+    """Frame that drops into the shell's top corners, on the faceplate, with a window for the label.
+
+    y=0 is the jig's top edge, against the shell's top wall; z=0 lies on the faceplate and on the bed.
+    """
+    half_w = d.panel_w / 2 - p.jig_fit
+    label_w, label_h = label_size(p)
+    label_top = label_margin(p, d.panel_w)
+    bottom = -(label_top + label_h + p.jig_bar)
+    win_w, win_h = label_w + 2 * p.jig_window_fit, label_h + 2 * p.jig_window_fit
+    window = cq.Workplane("XY").box(win_w, win_h, p.jig_t, centered=(True, True, False))
+    window = window.translate((0, -label_top - label_h / 2, 0))
+    lead_in = (
+        cq.Workplane("XY", origin=(0, -label_top - label_h / 2, p.jig_t - p.jig_lead_in))
+        .rect(win_w, win_h).workplane(offset=p.jig_lead_in)
+        .rect(win_w + 2 * p.jig_lead_in, win_h + 2 * p.jig_lead_in).loft(combine=True)
+    )
+    jig = box(-half_w, half_w, bottom, 0, 0, p.jig_t).faces("<Z").edges().chamfer(p.jig_chamfer)
+    jig = jig.cut(window).cut(lead_in)
+    bar_mid = bottom + p.jig_bar / 2
+    grip_w, grip_t, grip_h = p.jig_grip
+    jig = jig.union(box(-grip_w / 2, grip_w / 2, bar_mid - grip_t / 2, bar_mid + grip_t / 2, p.jig_t - 0.5, p.jig_t + grip_h))
+    for x in (-25.0, 25.0):  # arrows engraved in the front, pointing up
+        arrow = cq.Workplane("XY").polyline([(x - 3, bar_mid - 2.5), (x + 3, bar_mid - 2.5), (x, bar_mid + 2.5)]).close()
+        jig = jig.cut(arrow.extrude(0.6).translate((0, 0, p.jig_t - 0.6)))
+    return jig
+
+
 def report(p: Params, d: Dims) -> None:
     log.info(f"shell      {d.width:.1f} x {d.length:.1f} x {p.depth:.1f} mm, walls {p.trim:.1f} front / {p.trim + p.ledge:.1f} back")
     log.info(f"faceplate  {d.panel_w - 2 * p.fit:.1f} x {d.face_y1 - d.face_y0 - 2 * p.fit:.1f}, sunk {p.recess:.1f}")
@@ -888,6 +929,7 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=Path(__file__).parent / "out")
     parser.add_argument("--3mf", dest="make_3mf", action="store_true", help="also write a Bambu Studio P1S project")
     parser.add_argument("--bambu-studio", type=Path, default=Path("C:/Program Files/Bambu Studio/bambu-studio.exe"))
+    parser.add_argument("--label-jig", action="store_true", help="export only the label jig")
     parser.add_argument("--dry-run", action="store_true", help="print dimensions, write nothing")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -896,6 +938,9 @@ def main() -> None:
     d = derive(p)
     report(p, d)
     if args.dry_run:
+        return
+    export({"label jig": build_label_jig(p, d)}, args.out)
+    if args.label_jig:
         return
     parts = {
         "shell": build_shell(p, d),

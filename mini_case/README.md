@@ -64,6 +64,18 @@ the path). The layout is `BED_LAYOUT` in `mini_case.py`.
    from below with 2x M3x10 socket head cap screws (M3x8 and M3x12 also fit; nothing longer). The cable
    leaves sideways above the base.
 
+## HAL 9000 label
+
+The sticker is 65.1 x 12.6 mm, 5.35 mm from the top and sides of the faceplate. Print it on a white
+Avery 5160 label at 100 % with `../stickers/hal9000_avery5160_1_per_label.pdf` (`make_stickers.py --row
+--col` picks another label on the sheet). Not on clear stock: a laser prints no white.
+
+`out/Hal9000 mini - label jig.stl` places it: flat side down, no supports. Lay it on the faceplate in the
+shell's top corners, arrows up, push it against the top wall, and set the sticker in the window
+(0.3 mm clearance per side). Rebuild only the jig with `python mini_case.py --label-jig`.
+
+![Label jig](preview_label_jig.png)
+
 ## Regenerating
 
 ```bash
