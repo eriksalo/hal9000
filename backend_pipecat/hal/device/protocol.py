@@ -11,7 +11,7 @@ Then binary frames carry Opus packets both ways (framing depends on the protocol
 version, see :func:`pack_audio`) and JSON text frames carry control messages:
 
     device -> listen (state start|stop|detect, mode auto|manual|realtime), abort, mcp
-    server -> tts (state start|stop|sentence_start), stt, llm (emotion), hal_eye
+    server -> tts (state start|stop|sentence_start), stt, llm (emotion), mcp, hal_eye
 
 The device plays server audio only between ``tts start`` and ``tts stop``.
 ``hal_eye`` is HAL's own extension (the eye stream from ``hal.display_stream``),
@@ -173,6 +173,19 @@ def emotion_message(emotion: str | None) -> dict[str, Any]:
 def eye_message(payload: dict[str, Any]) -> dict[str, Any]:
     """One ``hal.display_stream`` message, for HAL firmware only."""
     return {"type": "hal_eye", "payload": payload}
+
+
+def set_volume_message(level: int, *, request_id: int) -> dict[str, Any]:
+    """Call the firmware's own MCP tool for its speaker volume (0-100); the device saves it."""
+    return {
+        "type": "mcp",
+        "payload": {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "method": "tools/call",
+            "params": {"name": "self.audio_speaker.set_volume", "arguments": {"volume": level}},
+        },
+    }
 
 
 # ---- OTA (configuration) endpoint --------------------------------------------------

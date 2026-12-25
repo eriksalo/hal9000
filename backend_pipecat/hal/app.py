@@ -29,6 +29,7 @@ from hal.vision.faces import UNKNOWN
 from hal.vision.gaze import gaze_target
 from hal.device.eye_link import EyeLinks
 from hal.device.firmware import FirmwareStore
+from hal.device.volume import DeviceVolume
 from hal.display_serial import DisplaySerialLink
 from hal.vision.tracker import PresenceEvent
 from hal.wake import WakeWordListener, choose_wake_person
@@ -63,8 +64,10 @@ class AppContext:
     def __init__(self, config: HALConfig, *, transport_factory: TransportFactory | None = None, enable_vision: bool = True):
         self.config = config
         self.state = HALState()
-        self.volume = VolumeControl(
-            card=config.audio.mixer_card, control=config.audio.mixer_control, enabled=not config.headless
+        self.volume: VolumeControl | DeviceVolume = (
+            DeviceVolume(config.memory.base_dir / "device_volume.json")
+            if config.headless
+            else VolumeControl(card=config.audio.mixer_card, control=config.audio.mixer_control)
         )
         self.store = MemoryStore(config.memory.base_dir)
         self.anthropic = anthropic.AsyncAnthropic(api_key=config.llm.api_key)

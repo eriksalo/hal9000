@@ -54,6 +54,7 @@ from hal.device.protocol import (
 )
 from hal.device.registry import normalize_device_id
 from hal.device.transport import DeviceLink, DeviceTransport
+from hal.device.volume import DeviceVolume
 from hal.display_stream import TICK_SECS, DisplayStream
 from hal.state import HALState
 
@@ -239,6 +240,9 @@ async def _device_ws(request: web.Request) -> web.StreamResponse:
         await ws.close(code=CLOSE_TRY_AGAIN_LATER, message=b"busy")
         return ws
     session = ctx.session
+    volume = getattr(ctx, "volume", None)
+    if isinstance(volume, DeviceVolume):
+        await volume.attach(link.send_json)
     if ctx.devices is not None:
         ctx.devices.note_seen(device_id, ip=request.remote)
         ctx.devices.set_talking(device_id, True)
@@ -257,6 +261,8 @@ async def _device_ws(request: web.Request) -> web.StreamResponse:
                 await ctx.end_conversation("device_disconnected")
             await asyncio.wait({finished}, timeout=30)
     finally:
+        if isinstance(volume, DeviceVolume):
+            volume.detach()
         if ctx.devices is not None:
             ctx.devices.set_talking(device_id, False)
         for task in (reader, mirror, finished):

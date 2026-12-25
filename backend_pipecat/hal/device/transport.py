@@ -141,6 +141,13 @@ class DeviceLink:
             logger.info(f"Device {self.device_id}: abort ({message.get('reason') or 'button'})")
             if self.on_abort is not None:
                 await self.on_abort()
+        elif kind == "mcp":
+            # The answer to a command HAL sent (hal/device/volume.py).
+            payload = message.get("payload")
+            if isinstance(payload, dict) and "error" in payload:
+                logger.warning(f"Device {self.device_id}: command failed: {payload['error']}")
+            else:
+                logger.info(f"Device {self.device_id}: command done")
         else:
             logger.debug(f"Device {self.device_id}: ignoring message type {kind!r}")
 

@@ -231,6 +231,9 @@ docker compose --profile tunnel up -d     # adds cloudflared once TUNNEL_TOKEN i
   and speak the xiaozhi-esp32 WebSocket protocol (`hal/device/`). One connection is one
   conversation, with whoever the camera recognises, else `PERSON_NAME`. With no
   `DEVICE_TOKEN` the endpoint is not served.
+- The dashboard's volume slider and HAL's `set_volume` tool set the device's own speaker volume
+  (`hal/device/volume.py`; 100 unless changed). The device can only be told during a conversation,
+  so a change made outside one applies when the next one starts.
 - Vision comes from a camera board (`../mini_camera`, a XIAO ESP32S3 Sense) that posts
   JPEGs to `POST http://<host>:8090/camera/v1/frame` with the same bearer token.
   `CAMERA_TYPE=remote` (set by `docker-compose.yml`) turns it on: face recognition, the
