@@ -153,25 +153,16 @@ def draw_label_outlines(c: Canvas) -> None:
             c.roundRect(x * mm, y * mm, LABEL_W * mm, LABEL_H * mm, 2 * mm)
 
 
-def draw_clear_stack(c: Canvas, art: Art, x: float, y: float, rows: int, upright: bool = False) -> None:
-    """Oversize stickers for the white inlay, sharing cut lines; the edge of the blue is the cut line."""
-    size = CLEAR
+def draw_clear_sticker(c: Canvas, art: Art, x: float, y: float, upright: bool = False) -> None:
+    """One oversize sticker for the white inlay, lower-left corner at (x, y) mm; cut along the blue."""
     c.saveState()
-    c.translate((x + (rows * size.height if upright else 0)) * mm, y * mm)
+    c.translate((x + (CLEAR.height if upright else 0)) * mm, y * mm)
     if upright:
         c.rotate(90)
     c.setFillColor(BLUE)
-    c.rect(0, 0, size.width * mm, rows * size.height * mm, stroke=0, fill=1)
-    c.setStrokeColor(BLACK)
-    c.setLineWidth(0.25)
-    for row in range(rows):
-        c.saveState()
-        c.translate(CLEAR_OVERLAP.width * mm, 0)
-        draw_art(c, art, MINI, row * size.height + CLEAR_OVERLAP.height)
-        c.restoreState()
-        if row:
-            for start, end in ((-1.3, -0.3), (size.width + 0.3, size.width + 1.3)):
-                c.line(start * mm, row * size.height * mm, end * mm, row * size.height * mm)
+    c.rect(0, 0, CLEAR.width * mm, CLEAR.height * mm, stroke=0, fill=1)
+    c.translate(CLEAR_OVERLAP.width * mm, 0)
+    draw_art(c, art, MINI, CLEAR_OVERLAP.height)
     c.restoreState()
 
 
@@ -182,12 +173,16 @@ def clear_origin(position: int) -> tuple[float, float]:
 
 
 def fill_clear_label(c: Canvas, art: Art, position: int, offset: tuple[float, float]) -> None:
-    """Eight stickers, the most that fit: six lying down, two standing beside them."""
+    """Seven spaced stickers: five lying down, two standing beside them. Eight fit only edge to edge."""
     x, y = clear_origin(position)
     x, y = x + offset[0], y + offset[1]
-    side = 2.4
-    draw_clear_stack(c, art, x + side, y + (CLEAR_H - 6 * CLEAR.height) / 2, rows=6)
-    draw_clear_stack(c, art, x + CLEAR_W - side - 2 * CLEAR.height, y + (CLEAR_H - CLEAR.width) / 2, rows=2, upright=True)
+    gap_x = (CLEAR_W - CLEAR.width - 2 * CLEAR.height) / 4
+    gap_y = (CLEAR_H - 5 * CLEAR.height) / 6
+    for row in range(5):
+        draw_clear_sticker(c, art, x + gap_x, y + gap_y + row * (CLEAR.height + gap_y))
+    for column in range(2):
+        left = x + CLEAR.width + 2 * gap_x + column * (CLEAR.height + gap_x)
+        draw_clear_sticker(c, art, left, y + (CLEAR_H - CLEAR.width) / 2, upright=True)
 
 
 def write_clear_sheet(
@@ -260,7 +255,7 @@ def main() -> None:
     clear = args.out / "hal9000_clear_6up.pdf"
     clear_test = args.out / "hal9000_clear_6up_TEST_plain_paper.pdf"
     clear_full = args.out / "hal9000_clear_6up_FULL_SHEET.pdf"
-    log.info(f"{clear}, {clear_test}: 8 on clear label {args.clear_position}; {clear_full}: 48 on all six")
+    log.info(f"{clear}, {clear_test}: 7 on clear label {args.clear_position}; {clear_full}: 42 on all six")
     if args.dry_run:
         return
     art = load_art(args.art)
