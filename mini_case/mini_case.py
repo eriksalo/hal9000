@@ -19,6 +19,7 @@ import math
 import re
 import subprocess
 import zipfile
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -928,9 +929,22 @@ def assign_plates(project: Path) -> None:
             archive.writestr(info.filename, config.encode("utf-8") if info.filename == config_name else data)
 
 
-def mesh_xml(object_id: int, part: cq.Workplane) -> str:
+def welded_mesh(part: cq.Workplane) -> tuple[list[tuple[str, str, str]], list[tuple[int, int, int]]]:
+    """Triangle mesh with shared corners. tessellate() repeats them per face, and Bambu Studio slices that with half-closed holes."""
     vertices, triangles = part.val().tessellate(0.02, 0.2)
-    points = "".join(f'<vertex x="{v.x:.5f}" y="{v.y:.5f}" z="{v.z:.5f}"/>' for v in vertices)
+    index: dict[tuple[str, str, str], int] = {}
+    remap = [index.setdefault((f"{v.x:.5f}", f"{v.y:.5f}", f"{v.z:.5f}"), len(index)) for v in vertices]
+    faces = [(remap[a], remap[b], remap[c]) for a, b, c in triangles]
+    faces = [face for face in faces if len(set(face)) == 3]
+    edges = Counter(edge for a, b, c in faces for edge in ((a, b), (b, c), (c, a)))
+    if any(count != 1 or edges[b, a] != 1 for (a, b), count in list(edges.items())):
+        raise ValueError("mesh is not watertight")
+    return list(index), faces
+
+
+def mesh_xml(object_id: int, part: cq.Workplane) -> str:
+    vertices, triangles = welded_mesh(part)
+    points = "".join(f'<vertex x="{x}" y="{y}" z="{z}"/>' for x, y, z in vertices)
     faces = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in triangles)
     return f'<object id="{object_id}" type="model"><mesh><vertices>{points}</vertices><triangles>{faces}</triangles></mesh></object>'
 
