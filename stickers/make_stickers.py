@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -48,7 +49,6 @@ CLEAR_H = 10.0 / 3 * 25.4
 CLEAR_LEFT = 0.15625 * 25.4
 CLEAR_TOP = 0.5 * 25.4
 CLEAR_PITCH_X = 4.1875 * 25.4
-CLEAR_OVERLAP = 1.0  # label_overlap in mini_case.py
 
 
 @dataclass(frozen=True)
@@ -60,6 +60,8 @@ class Size:
 # label_full_w x label_full_h in mini_case.py, and that times its 0.70 scale
 FULL = Size(93.0, 18.0)
 MINI = Size(65.1, 12.6)
+CLEAR_OVERLAP = Size(1.0, 0.5)  # per side past the white inlay, label_overlap in mini_case.py
+CLEAR = Size(MINI.width + 2 * CLEAR_OVERLAP.width, MINI.height + 2 * CLEAR_OVERLAP.height)
 
 
 @dataclass(frozen=True)
@@ -153,7 +155,7 @@ def draw_label_outlines(c: Canvas) -> None:
 
 def draw_clear_stack(c: Canvas, art: Art, x: float, y: float, rows: int, upright: bool = False) -> None:
     """Oversize stickers for the white inlay, sharing cut lines; the edge of the blue is the cut line."""
-    size = Size(MINI.width + 2 * CLEAR_OVERLAP, MINI.height + 2 * CLEAR_OVERLAP)
+    size = CLEAR
     c.saveState()
     c.translate((x + (rows * size.height if upright else 0)) * mm, y * mm)
     if upright:
@@ -164,8 +166,8 @@ def draw_clear_stack(c: Canvas, art: Art, x: float, y: float, rows: int, upright
     c.setLineWidth(0.25)
     for row in range(rows):
         c.saveState()
-        c.translate(CLEAR_OVERLAP * mm, 0)
-        draw_art(c, art, MINI, row * size.height + CLEAR_OVERLAP)
+        c.translate(CLEAR_OVERLAP.width * mm, 0)
+        draw_art(c, art, MINI, row * size.height + CLEAR_OVERLAP.height)
         c.restoreState()
         if row:
             for start, end in ((-1.3, -0.3), (size.width + 0.3, size.width + 1.3)):
@@ -179,14 +181,21 @@ def clear_origin(position: int) -> tuple[float, float]:
     return CLEAR_LEFT + column * CLEAR_PITCH_X, letter[1] / mm - CLEAR_TOP - (row + 1) * CLEAR_H
 
 
-def write_clear_sheet(output: Path, art: Art, position: int, offset: tuple[float, float], outlines: bool = False) -> None:
-    """Seven stickers on one label: five lying down, two standing beside them."""
-    c = new_canvas(output, "HAL 9000 nameplates for the white inlay, clear 4 x 3.33 in label")
+def fill_clear_label(c: Canvas, art: Art, position: int, offset: tuple[float, float]) -> None:
+    """Eight stickers, the most that fit: six lying down, two standing beside them."""
     x, y = clear_origin(position)
     x, y = x + offset[0], y + offset[1]
-    height, width = MINI.height + 2 * CLEAR_OVERLAP, MINI.width + 2 * CLEAR_OVERLAP
-    draw_clear_stack(c, art, x + 1.7, y + (CLEAR_H - 5 * height) / 2, rows=5)
-    draw_clear_stack(c, art, x + CLEAR_W - 1.7 - 2 * height, y + (CLEAR_H - width) / 2, rows=2, upright=True)
+    side = 2.4
+    draw_clear_stack(c, art, x + side, y + (CLEAR_H - 6 * CLEAR.height) / 2, rows=6)
+    draw_clear_stack(c, art, x + CLEAR_W - side - 2 * CLEAR.height, y + (CLEAR_H - CLEAR.width) / 2, rows=2, upright=True)
+
+
+def write_clear_sheet(
+    output: Path, art: Art, positions: Sequence[int], offset: tuple[float, float], outlines: bool = False
+) -> None:
+    c = new_canvas(output, "HAL 9000 nameplates for the white inlay, clear 4 x 3.33 in label")
+    for position in positions:
+        fill_clear_label(c, art, position, offset)
     if outlines:
         c.setStrokeColor(BLACK)
         c.setLineWidth(0.4)
@@ -250,7 +259,8 @@ def main() -> None:
     log.info(f"{one}, {two}, {test}: label at row {args.row} {args.col}")
     clear = args.out / "hal9000_clear_6up.pdf"
     clear_test = args.out / "hal9000_clear_6up_TEST_plain_paper.pdf"
-    log.info(f"{clear}, {clear_test}: 7 on clear label {args.clear_position}")
+    clear_full = args.out / "hal9000_clear_6up_FULL_SHEET.pdf"
+    log.info(f"{clear}, {clear_test}: 8 on clear label {args.clear_position}; {clear_full}: 48 on all six")
     if args.dry_run:
         return
     art = load_art(args.art)
@@ -261,8 +271,9 @@ def main() -> None:
     write_label_sheet(two, art, x, y, count=2)
     write_label_sheet(test, art, x, y, count=1, outlines=True)
     offset = (args.offset_x, args.offset_y)
-    write_clear_sheet(clear, art, args.clear_position, offset)
-    write_clear_sheet(clear_test, art, args.clear_position, offset, outlines=True)
+    write_clear_sheet(clear, art, [args.clear_position], offset)
+    write_clear_sheet(clear_full, art, range(1, 7), offset)
+    write_clear_sheet(clear_test, art, range(1, 7), offset, outlines=True)
 
 
 if __name__ == "__main__":

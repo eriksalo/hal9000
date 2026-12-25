@@ -108,7 +108,7 @@ class Params:
     # clear film is see-through, so the inlay is the label you see; the sticker overlaps it all round
     # and its overlap, blue on black, looks black.
     label_inlay_t: float = 0.8  # four 0.2 layers
-    label_overlap: float = 1.0  # clear sticker past the inlay, per side; 0 for a white sticker
+    label_overlap: tuple[float, float] = (1.0, 0.5)  # clear sticker past the inlay, per side: across, up; 0, 0 for a white sticker
     # Jig that places the label: drops into the shell's top corners, on the faceplate.
     jig_t: float = 2.0  # half sits in the recess, half stands proud
     jig_bar: float = 10.0  # bar below the label; ends above the camera hole
@@ -728,8 +728,8 @@ def build_label_jig(p: Params, d: Dims) -> cq.Workplane:
     y=0 is the jig's top edge, against the shell's top wall; z=0 lies on the faceplate and on the bed.
     """
     half_w = d.panel_w / 2 - p.jig_fit
-    label_w, label_h = (side + 2 * p.label_overlap for side in label_size(p))
-    label_top = label_margin(p, d.panel_w) - p.label_overlap
+    label_w, label_h = (side + 2 * overlap for side, overlap in zip(label_size(p), p.label_overlap))
+    label_top = label_margin(p, d.panel_w) - p.label_overlap[1]
     bottom = -(label_top + label_h + p.jig_bar)
     win_w, win_h = label_w + 2 * p.jig_window_fit, label_h + 2 * p.jig_window_fit
     window = cq.Workplane("XY").box(win_w, win_h, p.jig_t, centered=(True, True, False))
