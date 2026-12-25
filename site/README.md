@@ -26,12 +26,8 @@ background before adding one.
 `python tools/check_site.py` looks for broken links and pages too wide for a phone.
 Start `npm run preview -- --port 4399` first.
 
-## Going live on Amplify
+## Hosting
 
-The `hal9000` app already serves this domain from the old `frontend/` folder.
-Change all three together:
-
-1. Replace the `amplify.yml` in the repository root with `site/amplify.yml`.
-2. Add the environment variable `AMPLIFY_MONOREPO_APP_ROOT` = `site`.
-3. Under Rewrites and redirects, change the `/<*>` rule from `/index.html` (404-200)
-   to `/404.html` (404). Otherwise missing pages show the home page.
+Amplify app `hal9000` builds this folder on every push to `main`, using the
+`amplify.yml` in the repository root. Two app settings go with it: the variable
+`AMPLIFY_MONOREPO_APP_ROOT` = `site`, and a rewrite of `/<*>` to `/404.html` (404).
