@@ -1,0 +1,59 @@
+---
+import Base from '../layouts/Base.astro';
+import FlowDiagram from '../components/FlowDiagram.astro';
+import SizeCompare from '../components/SizeCompare.astro';
+import EyeDemo from '../components/EyeDemo.astro';
+import { getChapters } from '../data/chapters';
+import { fullsize, mini, total } from '../data/bom';
+const books = [
+  { id: 'fullsize', name: 'Full size', chapters: await getChapters('fullsize') },
+  { id: 'mini', name: 'Mini', chapters: await getChapters('mini') },
+] as const;
+const usd = (n: number) => `$${Math.round(n / 5) * 5}`;
+const compare = [
+  ['Height', '348 mm', '243 mm'],
+  ['Parts, without extras', `about ${usd(total(fullsize))}`, `about ${usd(total(mini))}`],
+  ['Computer', 'Raspberry Pi 5, inside', 'ESP32-S3 inside, brain on your network'],
+  ['Wake phrase', '“Hello, HAL”', '“Hi, ESP” (say the letters)'],
+  ['You need to be able to', 'Print, paint, use a Linux command line', 'Print, set inserts, run Docker'],
+  ['Status', 'Built and in daily use', 'Electronics work; case not yet test-printed'],
+];
+---
+<Base title="Build your own HAL 9000" description="Step-by-step guide to building a talking HAL 9000 that sees, hears and remembers you, full size or as a 70% scale mini. Parts, prices, wiring, printing and software.">
+  <main id="main" data-pagefind-ignore>
+    <section class="hero">
+      <div class="hero-text">
+        <h1>Build your own HAL&nbsp;9000</h1>
+        <p>He sees you, hears you, remembers you, and answers in a calm voice. This guide covers every part, print and command.</p>
+        <p class="cta"><a class="btn red" href="/fullsize/">Build full size</a><a class="btn" href="/mini/">Build the mini</a></p>
+        <a class="watch" href="#video">Watch the one-minute intro</a>
+      </div>
+      <img class="hero-hal" src="/img/hal-cutout.webp" width="581" height="1900" alt="The finished full-size HAL 9000: black faceplate, blue and black nameplate, glowing red eye under a dome, silver grille, and a round microphone array in the base" fetchpriority="high" />
+    </section>
+
+    <section class="film" id="video">
+      <video controls preload="none" poster="/video/poster.webp" playsinline>
+        <source src="/video/intro.mp4" type="video/mp4" />
+        <track kind="captions" src="/video/intro.vtt" srclang="en" label="English" default />
+      </video>
+    </section>
+
+    <section class="split" aria-label="Choose a build">
+      <a class="big" href="/fullsize/"><img src="/img/eye-close.webp" alt="Full-size HAL on a desk, eye lit" loading="lazy" /><div><h2>Full size</h2><p>One self-contained cabinet. Give it power and Wi-Fi.</p><span>Start the full-size guide</span></div></a>
+      <a class="small" href="/mini/"><img src="/img/mini-hero.webp" alt="Render of the mini HAL on its square stand" loading="lazy" /><div><h2>Mini</h2><p>A 70% scale terminal. The thinking happens on a computer elsewhere in your home.</p><span>Start the mini guide</span></div></a>
+    </section>
+
+    <section class="band compare">
+      <div><h2>Which one?</h2><p>Build the full size if you want one object that does everything. Build the mini if you already run a home server, or want a smaller, cheaper HAL.</p><SizeCompare /></div>
+      <table><thead><tr><th></th><th scope="col">Full size</th><th scope="col">Mini</th></tr></thead><tbody>{compare.map(([a, b, c]) => <tr><th scope="row">{a}</th><td data-l="Full size">{b}</td><td data-l="Mini">{c}</td></tr>)}</tbody></table>
+    </section>
+
+    <section class="band grey"><h2>What happens when you speak</h2><p class="lead">The wake phrase, face recognition and memory stay in your home. Speech goes to three cloud services, and only while you are talking to HAL.</p><FlowDiagram /><p><a href="/reference/">See the whole architecture</a> or <a href="/reference/running-costs/">what it costs to run</a>.</p></section>
+
+    <section class="band black"><h2>Read the eye</h2><EyeDemo /></section>
+
+    <section class="screens" aria-label="All chapters">
+      {books.map((b) => <div><h2><a href={`/${b.id}/`}>{b.name}</a></h2><ol>{b.chapters.map((c) => <li><a href={c.url} style={`background:${c.data.color}`}><span>{c.data.code}</span><b>{c.data.nav}</b></a></li>)}</ol></div>)}
+    </section>
+  </main>
+</Base>

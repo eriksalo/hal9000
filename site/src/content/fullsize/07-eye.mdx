@@ -1,0 +1,62 @@
+---
+title: Flash the eye
+nav: Eye firmware
+code: EYE
+color: '#7a1414'
+summary: Four states, six moods, and it follows your face.
+image: eye-close
+imageAlt: HAL's eye glowing red under its dome
+---
+Try the looks the firmware can draw. This is a simplified copy that runs in your browser.
+
+<EyeDemo />
+
+<Step title="Install PlatformIO">
+On your own computer, install the [PlatformIO extension for VS Code](https://platformio.org/install/ide), or its command-line version. Then get the code:
+
+```bash
+git clone https://github.com/eriksalo/hal9000.git
+cd hal9000/esp32_display
+```
+</Step>
+
+<Step title="Add your network">
+```bash
+cp src/secrets.h.template src/secrets.h
+```
+
+```cpp
+#define WIFI_SSID     "your network"
+#define WIFI_PASSWORD "your password"
+#define HAL_API_HOST  "hal9000.local"
+#define HAL_API_PORT  5000
+#define OTA_PASSWORD  "a long random password"
+```
+
+The port must match `STATUS_PORT` in HAL's `.env`, which is 5000 unless you changed it.
+</Step>
+
+<Step title="Flash it over USB">
+Plug the display into your computer and run:
+
+```bash
+pio run -e esp32s3 -t upload
+pio device monitor
+```
+
+The red eye should appear. Then plug the display back into the Pi.
+</Step>
+
+<Step title="Later updates over Wi-Fi">
+Once the display is inside the cabinet you do not need the cable:
+
+```bash
+HAL_OTA_PASSWORD='your OTA password' pio run -e esp32s3_ota -t upload
+```
+
+If `hal-display.local` is not found, add `--upload-port` and the display's IP address.
+</Step>
+
+## How it stays in step
+
+The Pi sends the eye its state, mood, voice level and the position of your face. It uses the USB cable when it can, and Wi-Fi otherwise. Your name appears low on the lens when HAL recognises you.

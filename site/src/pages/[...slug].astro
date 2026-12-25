@@ -1,0 +1,34 @@
+---
+import { render } from 'astro:content';
+import Guide from '../layouts/Guide.astro';
+import { getChapters } from '../data/chapters';
+import Step from '../components/Step.astro';
+import Note from '../components/Note.astro';
+import Fig from '../components/Fig.astro';
+import Bom from '../components/Bom.astro';
+import CostCalc from '../components/CostCalc.astro';
+import EyeDemo from '../components/EyeDemo.astro';
+import MiniViewer from '../components/MiniViewer.astro';
+import FlowDiagram from '../components/FlowDiagram.astro';
+import WiringFull from '../components/WiringFull.astro';
+import MiniNetwork from '../components/MiniNetwork.astro';
+import SizeCompare from '../components/SizeCompare.astro';
+import CableRoute from '../components/CableRoute.astro';
+
+export async function getStaticPaths() {
+  return (await getChapters()).map((chapter) => ({ params: { slug: chapter.url.replace(/^\/|\/$/g, '') }, props: { chapter } }));
+}
+const { chapter } = Astro.props;
+const { Content, headings } = await render(chapter);
+// Headings come from Markdown, steps from the <Step> component: merge them in page order.
+const toc: { id: string; text: string }[] = [];
+let h = 0;
+const h2 = headings.filter((x) => x.depth === 2);
+for (const [, heading, step] of (chapter.body ?? '').matchAll(/^(?:## (.+)|<Step title="([^"]+)")/gm)) {
+  if (heading) { const { slug, text } = h2[h++]; toc.push({ id: slug, text }); }
+  else toc.push({ id: step.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, ''), text: step });
+}
+---
+<Guide chapter={chapter} toc={toc}>
+  <Content components={{ Step, Note, Fig, Bom, CostCalc, EyeDemo, MiniViewer, FlowDiagram, WiringFull, MiniNetwork, SizeCompare, CableRoute }} />
+</Guide>

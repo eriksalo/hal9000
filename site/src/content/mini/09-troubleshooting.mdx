@@ -1,0 +1,49 @@
+---
+title: Troubleshooting
+nav: Troubleshooting
+code: FLT
+color: '#3d434c'
+summary: Find out which half is quiet, the mini or its brain.
+---
+## Start with the brain
+
+```bash
+docker compose ps
+docker compose logs --tail 80 hal
+```
+
+Then open `http://YOUR-SERVER:8080`. The Devices panel shows whether the mini is on the network.
+
+## The mini does not wake
+
+- Say the letters: *hi, E S P*. "Hello, HAL" does not work on this board.
+- Move closer. The microphones are on the back of the board, behind two small holes above the eye.
+- After five minutes alone the screen is off, but the mini still listens.
+
+## The screen shows an error or keeps asking for Wi-Fi
+
+- The address in `HAL_OTA_URL` must be reachable from the mini. Test it from your phone, on the same Wi-Fi.
+- Port 8090 must be open in the firewall of the brain's computer.
+- With no `DEVICE_TOKEN` in `.env`, port 8090 is closed completely.
+
+## HAL does not know who I am
+
+Check the camera panel in the dashboard.
+
+- **No picture:** the token in the camera's `secrets.h` must match `DEVICE_TOKEN`.
+- **Upside down:** set `CAMERA_ROTATE_180=true`.
+- **Picture is fine:** face the camera in good light and introduce yourself again.
+
+## HAL interrupts himself
+
+The microphones hear the speaker. Turn the volume down in the dashboard, and make sure the speaker does not touch the display board.
+
+## A part does not fit
+
+| Part | What to change in `mini_case.py` |
+| --- | --- |
+| Dome is too tight | Raise `dome_hole_dia` above 50.0 |
+| Camera head does not fit under its clip | Set `cam_clip_drop` to 0 |
+| Case falls over | Raise `stand_w` and `stand_l`, print the stand solid |
+
+Please [report what you measured](https://github.com/eriksalo/hal9000/issues). The case is new, and your measurements help the next builder.

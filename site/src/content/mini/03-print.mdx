@@ -1,0 +1,55 @@
+---
+title: Print the case
+nav: Print the case
+code: PRT
+color: '#8b1d5b'
+summary: Nine parts on three plates, no glue except on the eye ring.
+image: mini-exploded
+imageAlt: Exploded render of the mini case
+imageFit: render
+---
+<Step title="Download the files">
+- **Bambu P1S, all parts:** [Hal9000 mini - 3 plates.3mf](https://github.com/eriksalo/hal9000/raw/main/mini_case/out/Hal9000%20mini%20-%203%20plates.3mf). Three plates, laid out and set up.
+- **Any other printer:** [STL and STEP for every part](https://github.com/eriksalo/hal9000/tree/main/mini_case/out).
+
+Skip `Hal9000 mini.3mf`. It is an older layout without the eye ring.
+</Step>
+
+<Step title="Print the parts">
+| Part | Colour | Lay it on the bed |
+| --- | --- | --- |
+| Shell | Silver | Back edge down |
+| Eye ring | Silver | Flat back down |
+| Faceplate | Black | Front face down |
+| Grill | Dark grey | Front face down |
+| Backplate | Any | Outer face down |
+| Stand | Any | Flat, **100% infill** |
+| Display holder | Any | Floor down, open side up |
+| Camera clip, camera strap | Any | Flat |
+
+Use a 0.4 mm nozzle and 0.20 mm layers. The three-plate file has tree supports on for the shell and holder, because Bambu Studio warns about overhangs without them.
+
+<Note title="Why a solid stand?">Its weight keeps the mini upright. In simulation, a push of 0.8 N at the top tips it over, and a lighter stand would tip sooner.</Note>
+</Step>
+
+<Step title="Check the fit before you go on">
+1. Drop the dome into the faceplate from behind. The flange should sit in its ring.
+2. Slide the display into the holder, glass first.
+3. Click the faceplate into the shell, then squeeze the tabs from behind to release it.
+
+Print shell, faceplate, grill and backplate from the same version of the files. Older ones have shorter tabs and grooves in other places.
+</Step>
+
+## Change the design
+
+The whole case is one Python script, [`mini_case.py`](https://github.com/eriksalo/hal9000/blob/main/mini_case/mini_case.py), built with CadQuery:
+
+```bash
+cd mini_case
+python -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python mini_case.py --dry-run
+.venv/bin/python mini_case.py
+```
+
+On Windows the folder is `.venv/Scripts`. The dry run prints the dimensions without writing files. Every fit is a named setting in `Params`: for a tight dome, raise `dome_hole_dia`.

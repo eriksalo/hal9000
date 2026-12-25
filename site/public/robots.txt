@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://hal9000.salo.cloud/sitemap-index.xml

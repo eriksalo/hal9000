@@ -1,0 +1,22 @@
+---
+---
+<div class="viewer">
+  <div class="stage"><img src="/img/mini-exploded.webp" alt="Exploded view of the mini: backplate, camera straps, display holder, speaker, shell, display, faceplate, dome and eye ring" class="render" /></div>
+  <div class="bar"><button type="button" class="load">Open the 3D model</button><label hidden>Assembled <input type="range" min="0" max="100" value="100" aria-label="Explode the model" /> Exploded</label></div>
+</div>
+<script>
+  for (const root of document.querySelectorAll<HTMLElement>('.viewer')) {
+    const button = root.querySelector<HTMLButtonElement>('.load')!, label = root.querySelector('label')!, stage = root.querySelector<HTMLElement>('.stage')!;
+    button.addEventListener('click', async () => {
+      button.disabled = true; button.textContent = 'Loading…';
+      try {
+        const { mount } = await import('../scripts/viewer.js');
+        await mount(stage, label.querySelector('input')!);
+        button.remove(); label.hidden = false;
+      } catch (error) {
+        console.error(error);
+        button.textContent = 'This browser could not open the 3D model';
+      }
+    });
+  }
+</script>

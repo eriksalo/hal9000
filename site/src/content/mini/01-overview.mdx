@@ -1,0 +1,40 @@
+---
+title: Build the mini
+nav: Overview
+code: OVR
+color: '#8f1710'
+summary: A 70% scale HAL, 243 mm tall, on a square stand.
+image: mini-hero
+imageAlt: Render of the mini HAL
+imageFit: render
+---
+The mini is a terminal. It has its own microphones, speaker, eye and camera, but the thinking happens in a Docker container on another computer in your home.
+
+<Note kind="status" title="Status on 25 December 2026">
+The electronics work: the mini wakes, talks and draws the eye. **The case has not been test-printed.** Every fit comes from the CAD model, so print the faceplate and holder first and check them against your parts.
+</Note>
+
+<MiniViewer />
+
+## How it connects
+
+<MiniNetwork />
+
+## Compared with the full size
+
+- The wake phrase is **"Hi, ESP"**, spelled out as letters. A custom "Hello, HAL" phrase was built for this board but it recognised nothing in testing.
+- It needs a computer that is always on. The full size does not.
+- Every print file, the CAD source and both firmwares are public.
+
+## The order of work
+
+1. [Buy the parts](/mini/parts/)
+2. [Print the case](/mini/print/) and [make the nameplate](/mini/nameplate/)
+3. [Start the brain](/mini/brain/)
+4. [Flash and pair the mini](/mini/firmware/)
+5. [Flash the camera](/mini/camera/)
+6. [Assemble it](/mini/assembly/)
+
+## Before you start
+
+You need a 3D printer that can print 245 mm in one direction, a computer that runs Docker, and some practice with a command line. Setting heat-set inserts takes a soldering iron.

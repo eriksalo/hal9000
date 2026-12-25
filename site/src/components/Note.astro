@@ -1,0 +1,5 @@
+---
+interface Props { kind?: 'tip' | 'warn' | 'status'; title?: string }
+const { kind = 'tip', title } = Astro.props;
+---
+<aside class={`note ${kind}`}>{title && <strong>{title}</strong>}<div><slot /></div></aside>

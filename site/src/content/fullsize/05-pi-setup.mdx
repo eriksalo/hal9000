@@ -1,0 +1,100 @@
+---
+title: Set up the Raspberry Pi
+nav: Raspberry Pi
+code: SFT
+color: '#33338f'
+summary: Operating system, audio, camera and HAL's software.
+---
+Commands run on the Pi over SSH, unless a step says otherwise.
+
+<Step title="Write the microSD card">
+Use [Raspberry Pi Imager](https://www.raspberrypi.com/software/) to write **Raspberry Pi OS (64-bit)**. In its settings, set the hostname to `hal9000`, choose a user name and password, enter your Wi-Fi and turn on SSH.
+
+Boot the Pi with everything connected, then log in from your computer:
+
+```bash
+ssh your-user@hal9000.local
+sudo apt update && sudo apt full-upgrade -y
+sudo reboot
+```
+</Step>
+
+<Step title="Check the power first">
+```bash
+vcgencmd get_throttled
+vcgencmd pmic_read_adc EXT5V_V
+```
+
+You want `throttled=0x0` and a little over 5 V. Anything else means the supply or its cable is not good enough. Fix it now: low power looks like broken software later.
+</Step>
+
+<Step title="Install the system packages">
+```bash
+sudo apt install -y python3-venv python3-picamera2 git curl \
+  build-essential cmake libopenblas-dev liblapack-dev libjpeg-dev \
+  portaudio19-dev alsa-utils pipewire-alsa
+```
+</Step>
+
+<Step title="Get the code">
+```bash
+cd ~
+git clone https://github.com/eriksalo/hal9000.git
+cd hal9000
+python3 -m venv --system-site-packages .venv
+source .venv/bin/activate
+pip install -r backend_pipecat/requirements.txt
+pip install --no-deps 'openwakeword>=0.6'
+```
+
+The face recognition library compiles from source, so this one is slow. `--system-site-packages` lets HAL see the camera library that `apt` installed.
+</Step>
+
+<Step title="Download HAL's backup voice">
+```bash
+cd ~/hal9000/hal_9000_model
+curl -L -o hal.onnx https://huggingface.co/campwill/HAL-9000-Piper-TTS/resolve/main/hal.onnx
+```
+
+This voice runs on the Pi itself. HAL uses it to say he has lost the network, and it can be his everyday voice too.
+</Step>
+
+<Step title="Make the ReSpeaker the default sound device">
+Start PipeWire and keep it running without a login:
+
+```bash
+systemctl --user unmask pipewire.service pipewire-pulse.service
+systemctl --user start pipewire.service pipewire-pulse.service wireplumber.service
+loginctl enable-linger $USER
+wpctl status
+```
+
+Find the ReSpeaker under **Sinks** and under **Sources**, and use those two numbers:
+
+```bash
+wpctl set-default SINK_NUMBER
+wpctl set-default SOURCE_NUMBER
+wpctl set-volume @DEFAULT_AUDIO_SINK@ 1.0
+```
+
+The repository also has a PipeWire echo-cancel file. Do not install it: the ReSpeaker already does that job.
+</Step>
+
+<Step title="Test sound and camera">
+```bash
+arecord -d 5 -f S16_LE -r 16000 -c 2 test.wav && aplay test.wav
+rpicam-hello --list-cameras
+```
+
+You should hear yourself, and see `ov5647` in the list. If the list is empty, shut down and reseat both ends of the ribbon.
+</Step>
+
+<Step title="Keep PipeWire away from the camera">
+PipeWire can grab the camera before HAL does. Remove its camera plugin:
+
+```bash
+sudo apt remove -y pipewire-libcamera libspa-0.2-libcamera
+printf 'Package: pipewire-libcamera libspa-0.2-libcamera\nPin: release *\nPin-Priority: -1\n' \
+  | sudo tee /etc/apt/preferences.d/no-pipewire-libcamera
+```
+</Step>

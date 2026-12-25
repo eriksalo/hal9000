@@ -1,0 +1,61 @@
+---
+import '@fontsource/jost/400.css';
+import '@fontsource/jost/500.css';
+import '@fontsource/jost/600.css';
+import '@fontsource/ibm-plex-sans/400.css';
+import '@fontsource/ibm-plex-sans/600.css';
+import '@fontsource/ibm-plex-mono/400.css';
+import '@fontsource/michroma/400.css';
+import '../styles/site.css';
+import { BOOKS, type Book } from '../data/chapters';
+interface Props { title: string; description: string; book?: Book; image?: string }
+const { title, description, book, image = '/video/poster.webp' } = Astro.props;
+const canonical = new URL(Astro.url.pathname, Astro.site);
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="sitemap" href="/sitemap-index.xml" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:image" content={new URL(image, Astro.site)} />
+    <meta property="og:url" content={canonical} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#000000" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="top">
+      <a class="brand" href="/" aria-label="HAL 9000 build guide, home"><i aria-hidden="true"></i><span>HAL 9000</span></a>
+      <nav aria-label="Main">
+        {Object.entries(BOOKS).map(([id, b]) => <a href={`/${id}/`} aria-current={book === id ? 'true' : undefined}>{b.label}</a>)}
+      </nav>
+      <button class="search-open" type="button" aria-haspopup="dialog"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><path d="M8.5 2a6.5 6.5 0 1 0 4 11.6l4.4 4.4 1.4-1.4-4.4-4.4A6.5 6.5 0 0 0 8.5 2Zm0 2a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9Z" fill="currentColor" /></svg><span>Search</span></button>
+      <a class="gh" href="https://github.com/eriksalo/hal9000">GitHub</a>
+    </header>
+    <slot />
+    <footer class="foot">
+      <div>
+        <p><strong>HAL 9000 build guide</strong><br />By Erik Salo. Code and CAD are MIT licensed.</p>
+        <p>A fan project inspired by <cite>2001: A Space Odyssey</cite>, not connected with the film’s owners. The voice in the video is synthetic.</p>
+      </div>
+      <nav aria-label="Footer">
+        <a href="/fullsize/">Full size</a><a href="/mini/">Mini</a><a href="/reference/">How it works</a>
+        <a href="https://github.com/eriksalo/hal9000">Main repository</a><a href="https://github.com/eriksalo/hal9000-mini">Mini firmware</a><a href="https://github.com/eriksalo/hal9000/issues">Report a problem</a>
+      </nav>
+    </footer>
+    <dialog class="search" aria-label="Search the guide"><form method="dialog"><input type="search" id="q" placeholder="Search the guide" aria-label="Search the guide" autocomplete="off" /><button>Close</button></form><div class="hits" aria-live="polite"></div></dialog>
+    <dialog class="light" aria-label="Enlarged picture"><form method="dialog"><button aria-label="Close picture"><img alt="" /></button></form></dialog>
+    <script>
+      import '../scripts/site.js';
+    </script>
+  </body>
+</html>

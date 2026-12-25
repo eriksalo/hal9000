@@ -1,0 +1,5 @@
+---
+interface Props { img: string; alt: string; caption?: string; render?: boolean }
+const { img, alt, caption, render = false } = Astro.props;
+---
+<figure class="fig"><button class="zoom" type="button" aria-label={`Enlarge: ${alt}`}><img src={`/img/${img}.webp`} alt={alt} loading="lazy" class:list={{ render }} /></button>{caption && <figcaption>{caption}</figcaption>}</figure>

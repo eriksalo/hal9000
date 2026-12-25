@@ -1,0 +1,48 @@
+---
+title: How HAL works
+nav: Architecture
+code: SYS
+color: '#33338f'
+summary: What runs in your home, what runs in the cloud, and when.
+---
+<FlowDiagram />
+
+## One conversation, step by step
+
+1. A small model on the device listens for the wake phrase. Nothing leaves the house yet.
+2. The camera says who is in view. HAL loads what he knows about that person.
+3. **Deepgram Flux** turns speech into text and decides when you have finished.
+4. **Claude Opus 5.5** writes the answer. It can use tools: web search, camera, memory, clock and volume.
+5. **Cartesia Sonic** speaks the answer while it is still being written, so HAL starts talking sooner.
+6. The eye follows along: listening, thinking, speaking, with a mood on top.
+7. When you say goodbye, **Claude Haiku 5.5** reads the conversation once and saves what is worth remembering.
+
+[Pipecat](https://github.com/pipecat-ai/pipecat), an open Python framework, connects these pieces.
+
+## Where each part runs
+
+| Part | Full size | Mini |
+| --- | --- | --- |
+| Wake phrase | Raspberry Pi | On the mini |
+| Echo cancellation | ReSpeaker array | On the mini |
+| Face recognition | Raspberry Pi | Brain container |
+| Memory | Raspberry Pi | Brain container |
+| Conversation | Raspberry Pi, with cloud services | Brain container, with cloud services |
+| Eye | ESP32-S3 in the display | On the mini |
+
+## When the internet is down
+
+HAL does not hold conversations offline. The full size says so in his built-in voice and opens the hotspot for a new Wi-Fi connection. The mini needs both its brain and the internet.
+
+## The code
+
+| Folder | What it holds |
+| --- | --- |
+| [`backend_pipecat/`](https://github.com/eriksalo/hal9000/tree/main/backend_pipecat) | The conversation, memory, vision and dashboard for both sizes |
+| [`esp32_display/`](https://github.com/eriksalo/hal9000/tree/main/esp32_display) | Eye firmware for the full size |
+| [`mini_case/`](https://github.com/eriksalo/hal9000/tree/main/mini_case) | CAD and print files for the mini |
+| [`mini_camera/`](https://github.com/eriksalo/hal9000/tree/main/mini_camera) | Camera firmware for the mini |
+| [`stickers/`](https://github.com/eriksalo/hal9000/tree/main/stickers) | Nameplates |
+| [`hal9000-mini`](https://github.com/eriksalo/hal9000-mini/tree/main/firmware) | Firmware for the mini, in its own repository |
+
+`backend/`, `frontend/` and `frontend_pipecat/` are earlier versions, kept for reference.

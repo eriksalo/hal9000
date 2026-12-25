@@ -1,0 +1,27 @@
+---
+interface Props { build?: 'fullsize' | 'mini' }
+const { build = 'fullsize' } = Astro.props;
+const full = build === 'fullsize';
+const steps = [
+  ['Wake phrase', full ? 'openWakeWord' : 'ESP-SR WakeNet', 'local'],
+  ['Speech to text', 'Deepgram Flux', 'cloud'],
+  ['Thinking', 'Claude Opus 5.5', 'cloud'],
+  ['HAL’s voice', 'Cartesia Sonic', 'cloud'],
+  ['Speaker and eye', full ? 'ESP32 display' : 'on the mini', 'local'],
+];
+---
+<div class="scroll">
+<svg class="dia" viewBox="0 0 980 372" role="img" aria-label="How a conversation flows: wake phrase on the device, speech to text, Claude and the voice in the cloud, then speaker and eye">
+  <defs><marker id={`a-${build}`} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#111"/></marker></defs>
+  <rect x="0" y="0" width="980" height="150" fill="#dfeaf8"/><rect x="0" y="150" width="980" height="222" fill="#efefec"/>
+  <text x="20" y="30" class="lane">Cloud, only during a conversation</text><text x="20" y="356" class="lane">{full ? 'Inside HAL' : 'On the mini, and its brain on your network'}</text>
+  {steps.map(([a, b, where], i) => { const x = 20 + i * 192, y = where === 'cloud' ? 54 : 184; return (
+    <g><rect x={x} y={y} width="168" height="74" rx="4" fill={where === 'cloud' ? '#1d4e9e' : '#111'}/><text x={x + 84} y={y + 32} class="t1">{a}</text><text x={x + 84} y={y + 55} class="t2">{b}</text></g>
+  ); })}
+  <g fill="none" stroke="#111" stroke-width="2.5" marker-end={`url(#a-${build})`}>
+    <path d="M104 184V91H206"/><path d="M380 91H398"/><path d="M572 91H590"/><path d="M764 91H872V178"/>
+  </g>
+  <g><rect x="404" y="184" width="168" height="74" rx="4" fill="#fff" stroke="#111" stroke-width="2"/><text x="488" y="216" class="t1 dark">Memory and tools</text><text x="488" y="239" class="t2 dark">people, search, sight</text><path d="M488 178V134" fill="none" stroke="#111" stroke-width="2.5" marker-end={`url(#a-${build})`} marker-start={`url(#a-${build})`}/></g>
+  <g><rect x="20" y="284" width="168" height="44" rx="4" fill="#fff" stroke="#b3261e" stroke-width="2"/><text x="104" y="312" class="t2 dark">Camera finds a face</text><path d="M188 306H488V264" fill="none" stroke="#b3261e" stroke-width="2.5"/></g>
+</svg>
+</div>

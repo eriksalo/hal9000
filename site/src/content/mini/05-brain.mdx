@@ -1,0 +1,59 @@
+---
+title: Start the brain
+nav: The brain
+code: SRV
+color: '#33338f'
+summary: One Docker container on a computer that stays on.
+---
+The brain is the same software as in the full-size HAL, running without a screen, camera or microphone of its own. Any 64-bit computer with Docker will do. It has no need for a graphics card.
+
+<Step title="Create the accounts">
+You need keys from Anthropic, Deepgram and Cartesia, and a voice ID. The [full-size chapter](/fullsize/voice/) explains each one. The container has no local voice, so here you do need a cloud voice.
+</Step>
+
+<Step title="Get the code and fill in the settings">
+```bash
+git clone https://github.com/eriksalo/hal9000.git
+cd hal9000/backend_pipecat
+cp .env.example .env
+chmod 600 .env
+openssl rand -hex 32
+nano .env
+```
+
+Copy the long random line into `DEVICE_TOKEN`. The mini and its camera use it to prove who they are.
+
+```ini
+ANTHROPIC_API_KEY=...
+DEEPGRAM_API_KEY=...
+CARTESIA_API_KEY=...
+CARTESIA_VOICE_ID=...
+DEVICE_TOKEN=paste-the-random-line
+PERSON_NAME=Dave
+TIMEZONE=America/Denver
+```
+</Step>
+
+<Step title="Build and start it">
+```bash
+mkdir -p data && sudo chown 1000:1000 data
+docker compose up -d --build
+docker compose logs -f hal
+```
+
+The first build compiles the face recognition library, which takes several minutes. The `data` folder holds HAL's memory and known faces, so include it in your backups.
+</Step>
+
+<Step title="Open the dashboard">
+Go to `http://YOUR-SERVER:8080`. It also answers on port 80. If something else on that computer uses port 80, remove that line from `docker-compose.yml`.
+
+<Note kind="warn">The dashboard has no password. Never make port 8080 reachable from the internet.</Note>
+</Step>
+
+## Use the mini away from home
+
+The mini can reach the brain through a Cloudflare Tunnel. Put the tunnel's token in `TUNNEL_TOKEN`, point its public hostname at port **8090 only**, and run:
+
+```bash
+docker compose --profile tunnel up -d
+```

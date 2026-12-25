@@ -1,0 +1,68 @@
+---
+title: Flash and pair the mini
+nav: Mini firmware
+code: EYE
+color: '#7a1414'
+summary: Build once in Docker, flash over USB, type in a six-digit code.
+image: mini-dome-test
+imageAlt: The Waveshare display under its dome in a small test holder
+---
+The mini runs [xiaozhi-esp32](https://github.com/78/xiaozhi-esp32), an open voice-terminal firmware, with HAL's eye and screen behaviour added. Do this before the board goes into the case.
+
+<Step title="Build the firmware">
+You need Git, Docker and about 13 GB of free space for the build tools. Use the address of your own brain:
+
+```bash
+git clone https://github.com/eriksalo/hal9000-mini.git
+cd hal9000-mini/firmware
+HAL_OTA_URL=http://YOUR-SERVER:8090/xiaozhi/ota/ ./build.sh --dry-run
+HAL_OTA_URL=http://YOUR-SERVER:8090/xiaozhi/ota/ ./build.sh
+```
+
+Three images appear in `out/`.
+</Step>
+
+<Step title="Flash the board">
+The flash script is for Windows with PlatformIO installed. Copy `out/` there if you built elsewhere, plug in the board, and run:
+
+```powershell
+.\flash.ps1 -Full
+```
+
+`-Full` erases the board's settings and is for the first time only. Later, run `.\flash.ps1` without it.
+
+On Linux or macOS, write the merged image with esptool:
+
+```bash
+pip install esptool
+esptool --chip esp32s3 write-flash 0x0 out/hal-mini-COMMIT.bin
+```
+
+If the board is not found, hold BOOT and tap the power button.
+</Step>
+
+<Step title="Join your Wi-Fi">
+The mini opens its own hotspot and shows its name. Join it with your phone and give it your Wi-Fi details.
+</Step>
+
+<Step title="Pair it with the brain">
+The screen shows a six-digit code. Type it into the **Devices** panel of the dashboard. The brain sends back the address and token, and the eye lights up.
+</Step>
+
+<Step title="Say hello">
+Say **"Hi, ESP"**, pronouncing the letters: *hi, E S P*. The eye turns bright red at once. Then talk normally.
+
+Check that the picture is the right way up for the case, with the USB socket pointing **up**. The firmware turns the picture by a quarter for this case. If yours is wrong, change `lv_display_set_rotation` in the patch and build again before assembly.
+</Step>
+
+<Step title="Connect the speaker">
+Unplug the board, plug the speaker into its speaker header, and try again. Set the volume in the dashboard. If HAL interrupts himself, turn it down.
+</Step>
+
+## Updates without a cable
+
+Raise `PROJECT_VER`, build, and copy `out/hal-mini-app.bin` to `data/firmware/hal-mini.bin` on the brain's computer. Then press **Restart** in the Devices panel.
+
+## About the screen
+
+This is an AMOLED, which can burn in. The mini turns its screen off after five minutes with nobody in view and no wake phrase. `EYE_BLANK_SECS` changes that time.

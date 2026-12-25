@@ -1,0 +1,50 @@
+---
+title: Flash the camera
+nav: Camera
+code: CAM
+color: '#0b6b62'
+summary: A second small board that only takes pictures.
+---
+The XIAO ESP32S3 Sense sends an 800 × 600 picture to the brain about once a second, and three times a second when someone is there. All recognition happens on the brain.
+
+<Step title="Add your network and token">
+On a computer with PlatformIO:
+
+```bash
+cd hal9000/mini_camera
+cp src/secrets.h.example src/secrets.h
+```
+
+```cpp
+#define WIFI_SSID "your network"
+#define WIFI_PASS "your password"
+#define HAL_CAMERA_URL "http://YOUR-SERVER:8090/camera/v1/frame"
+#define HAL_DEVICE_TOKEN "the DEVICE_TOKEN from the brain's .env"
+#define OTA_PASSWORD "a long random password"
+```
+</Step>
+
+<Step title="Flash it">
+```bash
+pio run -e xiao -t upload
+pio device monitor
+```
+
+It joins your Wi-Fi and then sends pictures quietly.
+</Step>
+
+<Step title="Check the picture">
+The dashboard now has a camera panel. If the picture is upside down, set `CAMERA_ROTATE_180=true` in the brain's `.env` and run `docker compose up -d`.
+
+If there is no picture, the panel says why. The board tries again every 10 seconds.
+</Step>
+
+<Step title="Introduce yourself">
+Wake HAL while you face the camera and tell him your name. He links it to your face.
+</Step>
+
+Once the camera is in the case, update it over Wi-Fi:
+
+```bash
+HAL_OTA_PASSWORD='your OTA password' pio run -e xiao_ota -t upload
+```

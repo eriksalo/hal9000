@@ -1,0 +1,62 @@
+---
+title: Troubleshooting
+nav: Troubleshooting
+code: FLT
+color: '#3d434c'
+summary: It can only be attributable to human error. Start with the power.
+---
+## Check these three first
+
+```bash
+vcgencmd get_throttled               # want 0x0
+wpctl status                         # ReSpeaker is the default sink and source
+journalctl -u hal -n 80 --no-pager   # what HAL himself reports
+```
+
+## The eye goes dark, or HAL restarts
+
+Nearly always power. Read the supply voltage and count the warnings:
+
+```bash
+vcgencmd pmic_read_adc EXT5V_V
+sudo dmesg | grep -ci undervoltage
+```
+
+Any count above zero means a better supply or a shorter cable. Angled USB-C adapters make it worse.
+
+## HAL does not hear me
+
+- **The array is missing.** `lsusb | grep 2886` should print a line. If not, unplug the ReSpeaker and plug it in again, with a different cable if needed. Then restart HAL: `sudo systemctl restart hal`.
+- **Sound goes to "Dummy Output".** Set the default sink and source again, as in [Raspberry Pi setup](/fullsize/pi-setup/#make-the-respeaker-the-default-sound-device).
+- **He hears, but does not wake.** Move closer and face him. Across a room your voice is barely above the noise. Then [tune the wake phrase](/fullsize/first-run/#tune-the-wake-phrase).
+
+## HAL interrupts himself
+
+He is hearing his own speaker. Lower the volume first. If that is not enough, set `ECHO_MUTE=true` in `.env`. He then stops listening while he talks, so you can no longer interrupt him.
+
+## HAL is very quiet
+
+The ReSpeaker starts at −20 dB after every power-up. The service corrects this by running `scripts/set_audio_gain.sh`, so check that you installed `deploy/systemd/hal.service` and not the simpler one in `systemd/`.
+
+## No camera
+
+1. Shut down, reseat both ends of the ribbon, start again.
+2. Still nothing? Replace the ribbon before you replace the camera.
+3. The picture is upside down? Change `CAMERA_ROTATE_180`.
+
+## HAL cuts me off, or waits too long
+
+| Problem | Change |
+| --- | --- |
+| Cuts you off | Raise `FLUX_EOT_THRESHOLD` from 0.8 to 0.85 |
+| Waits too long | Lower it to 0.7 |
+| Slow to answer | Set `LLM_MODEL=claude-sonnet-5-5` |
+| Speaks too fast | Set `CARTESIA_SPEED=0.9` |
+
+## The eye says it is offline
+
+Check that `HAL_API_HOST` and `HAL_API_PORT` in the eye's `secrets.h` match the Pi, and that the USB cable carries data. Never write a fixed IP address there: it will change one day.
+
+## Still stuck?
+
+[Open an issue](https://github.com/eriksalo/hal9000/issues) with the last lines of the log. Remove your keys first.

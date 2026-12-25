@@ -1,0 +1,23 @@
+# Reference copy. Amplify reads the amplify.yml in the REPOSITORY ROOT, which
+# still serves the old frontend/. To go live, replace the root file with this one.
+# See README.md for the other two settings that must change with it.
+version: 1
+applications:
+  - appRoot: site
+    frontend:
+      phases:
+        preBuild:
+          commands:
+            - nvm install 22
+            - nvm use 22
+            - npm ci
+        build:
+          commands:
+            - npm run build
+      artifacts:
+        baseDirectory: dist
+        files:
+          - '**/*'
+      cache:
+        paths:
+          - node_modules/**/*

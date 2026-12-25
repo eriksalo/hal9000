@@ -1,0 +1,31 @@
+---
+title: What HAL costs to run
+nav: Running costs
+code: USD
+color: '#1d4e9e'
+summary: Listening for the wake phrase is free. Talking is not.
+---
+<CostCalc />
+
+This is an estimate, not a bill. It covers a 30-day month and leaves out free credits, tax and electricity.
+
+## Where the numbers come from
+
+| Service | Price on 25 December 2026 | Assumed use |
+| --- | --- | --- |
+| [Deepgram Flux](https://deepgram.com/pricing) | $0.0065 a minute, English | Every minute of conversation |
+| [Claude Opus 5.5](https://platform.claude.com/docs/en/about-claude/pricing) | $4 in, $20 out per million tokens. Cached input $0.20 | About $0.02 a minute: short answers, 5-minute talks, most of the prompt cached |
+| [Cartesia](https://cartesia.ai/pricing) | Pro $5 a month with 100,000 credits. Startup $49 with 1.25 million | HAL speaks 40% of the time, 320 characters a minute, one credit per character |
+
+The voice plan is a step: at about 10 minutes a day you reach the end of the $5 plan's credits.
+
+## Free credit
+
+Deepgram gives new accounts $200 of credit that does not expire. At 10 minutes a day that covers speech recognition for years.
+
+## Spend less
+
+- **Use the local voice.** On the full size, `TTS_PROVIDER=piper` removes the Cartesia cost.
+- **Use a smaller model.** `LLM_MODEL=claude-sonnet-5-5` also answers faster.
+- **Keep the wake phrase on.** With `WAKE_ENABLED=false`, HAL starts a conversation whenever he sees someone he knows.
+- **Set spending limits** in each account.

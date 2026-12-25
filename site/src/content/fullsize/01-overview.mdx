@@ -1,0 +1,52 @@
+---
+title: Build the full-size HAL 9000
+nav: Overview
+code: OVR
+color: '#8f1710'
+summary: One cabinet, 348 mm tall, that needs only power and Wi-Fi.
+image: finished-front
+imageAlt: The finished full-size HAL on a desk
+---
+HAL waits for the phrase "Hello, HAL." The camera tells him who is there, he greets that person by name, and then you simply talk. He can search the web, look through his camera, tell the time and recall what you told him last time.
+
+## What is inside
+
+<Fig img="carrier-wired" alt="The internal carrier out of the cabinet: camera and ribbon at the top, lit display in the middle, speaker and microphone array at the base" caption="The internal carrier, out of the cabinet. Top to bottom: Raspberry Pi behind the camera ribbon, the eye, the speaker opening, the microphone array." />
+
+| Part | What it does |
+| --- | --- |
+| Raspberry Pi 5 | Wake phrase, face recognition, memory, and the live conversation |
+| 2.1 in round display | The eye. It has its own ESP32-S3 and draws HAL's state and mood |
+| ReSpeaker XVF3800 | Four microphones with echo cancellation, plus the speaker amplifier |
+| Visaton speaker | HAL's voice, behind the grille |
+| Pi Camera | Recognises faces through the pinhole above the eye |
+
+Speech recognition, the language model and the voice run in the cloud, and only during a conversation. [How it works](/reference/) shows the whole path.
+
+## Two ways to make the body
+
+<Fig img="kit-box" alt="Box of the Moebius HAL 9000 1:1 scale model kit" caption="The Moebius 1:1 kit supplies a moulded body and the nameplate decal." />
+
+- **Start from the kit.** The Moebius 1:1 plastic kit is the right size. The first version of this build used its body, with a printed carrier inside.
+- **Print the body.** The finished HAL on this page has a printed and painted frame, with a deeper printed cover on the back for the Raspberry Pi.
+
+<Note kind="status" title="Full-size print files are not published yet">
+The frame, carrier, back cover and stand are finished and in use, but their files are not in the repository. Until they are, use the kit body and make your own carrier. Overall frame size is 116 × 347.7 × 25 mm. The [mini](/mini/) has complete files today.
+</Note>
+
+## The order of work
+
+Build on the bench first. A HAL that talks while spread across a desk is much easier to fix than one that is bolted shut.
+
+1. [Buy the parts](/fullsize/parts/)
+2. [Print and paint](/fullsize/body/) while the parts ship
+3. [Wire everything on the bench](/fullsize/wiring/)
+4. [Set up the Raspberry Pi](/fullsize/pi-setup/)
+5. [Add accounts and a voice](/fullsize/voice/)
+6. [Flash the eye](/fullsize/eye/)
+7. [Run HAL](/fullsize/first-run/)
+8. [Assemble the cabinet](/fullsize/assembly/)
+
+## Before you start
+
+You should be comfortable with a 3D printer, a Linux command line and editing a text file. There is very little soldering: at most one JST plug on the speaker lead.

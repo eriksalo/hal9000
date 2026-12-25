@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.astro/
+still.jpg
+__pycache__/

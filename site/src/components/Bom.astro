@@ -1,0 +1,43 @@
+---
+import * as bom from '../data/bom';
+interface Props { build: 'fullsize' | 'mini' }
+const { build } = Astro.props;
+const parts = bom[build];
+const groups = [...new Set(parts.map((p) => p.group))];
+const usd = (n: number) => `$${n.toFixed(2)}`;
+---
+<div class="bom" data-build={build}>
+  <div class="bom-total"><span>Still to buy</span><output>{usd(bom.total(parts))}</output><small>Untick what you already own. Your list is kept in this browser.</small></div>
+  {groups.map((group) => (
+    <fieldset>
+      <legend>{group}</legend>
+      {parts.filter((p) => p.group === group).map((p) => (
+        <div class="part">
+          <input type="checkbox" id={`${build}-${p.id}`} data-price={p.price} checked={!p.optional} />
+          <label for={`${build}-${p.id}`}><b>{p.name}</b><span>{p.why}</span></label>
+          <div class="price"><b>{p.basis === 'estimate' ? `~${usd(p.price)}` : usd(p.price)}</b>{p.url ? <a href={p.url} rel="noopener">{p.shop}</a> : <span>any shop</span>}</div>
+        </div>
+      ))}
+    </fieldset>
+  ))}
+  <p class="fine">Prices without a tilde were read from the linked shop on {bom.PRICES_CHECKED}. Prices with ~ are typical figures, not quotes. Shipping, tax and duty are extra.</p>
+</div>
+<script>
+  for (const root of document.querySelectorAll<HTMLElement>('.bom')) {
+    const key = `bom-${root.dataset.build}`;
+    const boxes = [...root.querySelectorAll<HTMLInputElement>('input')];
+    const saved = JSON.parse(localStorage.getItem(key) ?? '{}');
+    const update = () => {
+      const sum = boxes.filter((b) => b.checked).reduce((s, b) => s + Number(b.dataset.price), 0);
+      root.querySelector('output')!.textContent = `$${sum.toFixed(2)}`;
+    };
+    for (const box of boxes) {
+      if (box.id in saved) box.checked = saved[box.id];
+      box.addEventListener('change', () => {
+        localStorage.setItem(key, JSON.stringify(Object.fromEntries(boxes.map((b) => [b.id, b.checked]))));
+        update();
+      });
+    }
+    update();
+  }
+</script>

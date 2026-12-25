@@ -1,0 +1,63 @@
+---
+title: Run HAL
+nav: First run
+code: RUN
+color: '#0f5f8c'
+summary: Say hello, then make him start by himself.
+---
+<Step title="Start HAL by hand">
+```bash
+source ~/hal9000/.venv/bin/activate
+cd ~/hal9000/backend_pipecat
+python hal_autonomous.py
+```
+
+Stand in front of the eye, within a few steps, and say **"Hello, HAL."** The eye turns bright red when he is listening.
+</Step>
+
+<Step title="Introduce yourself">
+HAL asks a stranger's name. Tell him, and he links your face to it. From then on he greets you by name.
+
+Do this in the light you normally have, facing the camera.
+</Step>
+
+<Step title="Tune the wake phrase">
+Stop HAL with `Ctrl+C`, then watch live scores while you say the phrase from different places:
+
+```bash
+python scripts/wake_test.py
+```
+
+| If HAL | Change in `.env` |
+| --- | --- |
+| misses you | Lower `WAKE_THRESHOLD`, for example to 0.4 |
+| wakes by himself | Raise it to 0.6 and set `WAKE_TRIGGER_FRAMES=2` |
+</Step>
+
+<Step title="Start HAL at boot">
+The service files use the user name `erik`. These commands swap in yours:
+
+```bash
+cd ~/hal9000/backend_pipecat
+for f in deploy/systemd/hal.service systemd/hal-piper.service systemd/hal-wifi-setup.service; do
+  sed "s/erik/$USER/g" "$f" | sudo tee "/etc/systemd/system/$(basename "$f")" >/dev/null
+done
+sudo systemctl daemon-reload
+sudo systemctl enable --now hal-piper hal hal-wifi-setup
+journalctl -fu hal
+```
+
+`hal.service` expects user ID 1000, which is the first user on a new Raspberry Pi. Check with `id -u`.
+</Step>
+
+<Step title="Open the dashboard">
+Go to `http://hal9000.local:5000` from a computer on your network. It shows what HAL sees and hears, sets the volume, and lets you test the eye.
+
+<Note kind="warn">The dashboard has no password. Keep it on your home network.</Note>
+</Step>
+
+## Taking HAL somewhere else
+
+With no known Wi-Fi, HAL opens his own hotspot, **HAL 9000 Brain Setup**, about a minute and a half after power-up. The eye shows a QR code for it. Join, pick the local network, type its password, and both the Pi and the eye move over.
+
+Both setup hotspots are open for up to 15 minutes, and that password crosses the air unencrypted. Use a guest network if that worries you.

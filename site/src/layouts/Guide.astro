@@ -1,0 +1,39 @@
+---
+import Base from './Base.astro';
+import { BOOKS, getChapters, type Chapter } from '../data/chapters';
+interface Props { chapter: Chapter; toc: { id: string; text: string }[] }
+const { chapter, toc } = Astro.props;
+const { data, book } = chapter;
+const chapters = await getChapters(book);
+const at = chapters.findIndex((c) => c.id === chapter.id);
+const [prev, next] = [chapters[at - 1], chapters[at + 1]];
+const image = data.image ? `/img/${data.image}.webp` : undefined;
+---
+<Base title={`${data.title} · HAL 9000 ${BOOKS[book].label}`} description={data.summary} book={book} image={image}>
+  <div class="shell">
+    <aside class="side">
+      <details open>
+        <summary>{BOOKS[book].label}: chapter {at + 1} of {chapters.length}</summary>
+        <nav aria-label="Chapters">
+          <p class="side-title">{BOOKS[book].label}<span>{BOOKS[book].blurb}</span></p>
+          <ol>{chapters.map((c) => <li><a href={c.url} aria-current={c.id === chapter.id ? 'page' : undefined}><b style={`background:${c.data.color}`}>{c.data.code}</b>{c.data.nav}</a></li>)}</ol>
+          <div class="progress" hidden><span></span><div><i></i></div></div>
+          {book !== 'reference' && <a class="swap" href={book === 'mini' ? '/fullsize/' : '/mini/'}>Switch to {book === 'mini' ? 'full size' : 'the mini'}</a>}
+        </nav>
+      </details>
+    </aside>
+    <main id="main" data-pagefind-body>
+      <div class:list={['panel', { pic: image, render: data.imageFit === 'render' }]} style={`background:${data.color}`}>
+        <div><span class="code3" aria-hidden="true">{data.code}</span><h1>{data.title}</h1><p>{data.summary}</p></div>
+        {image && <img src={image} alt={data.imageAlt ?? ''} />}
+      </div>
+      <article class="prose"><slot /></article>
+      <nav class="pager" aria-label="Previous and next">
+        {prev ? <a href={prev.url} style={`background:${prev.data.color}`}><span>Previous</span><b>{prev.data.nav}</b></a> : <span></span>}
+        {next ? <a class="next" href={next.url} style={`background:${next.data.color}`}><span>Next</span><b>{next.data.nav}</b></a> : <a class="next" href="/reference/using-hal/" style="background:#111"><span>Finished</span><b>Talk to HAL</b></a>}
+      </nav>
+    </main>
+    <aside class="toc">{toc.length > 1 && <nav aria-label="On this page"><p>On this page</p>{toc.map((h) => <a href={`#${h.id}`}>{h.text}</a>)}</nav>}</aside>
+  </div>
+  <script is:inline>if (matchMedia('(max-width: 900px)').matches) document.querySelector('.side details').open = false;</script>
+</Base>

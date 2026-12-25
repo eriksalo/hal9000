@@ -1,0 +1,79 @@
+<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:#000}</style><canvas id="c" width="1920" height="1080"></canvas>
+<script type="module">
+import '@fontsource/jost/400.css'; import '@fontsource/jost/500.css'; import '@fontsource/michroma/400.css';
+import * as THREE from 'three';
+import { buildMini, studio } from './scene.js';
+const W = 1920, H = 1080, g = document.getElementById('c').getContext('2d');
+const clamp = (x) => Math.max(0, Math.min(1, x)), ease = (x) => { x = clamp(x); return x * x * (3 - 2 * x); };
+const span = (t, a, b) => clamp((t - a) / (b - a));
+const load = (n) => new Promise((r, j) => { const i = new Image(); i.onload = () => r(i); i.onerror = j; i.src = `/img/${n}.webp`; });
+const [cut, wired, speaker, close, paint] = await Promise.all(['hal-cutout', 'carrier-wired', 'speaker-fit', 'eye-close', 'paint-silver'].map(load));
+await Promise.all(['400 40px Jost', '500 40px Jost', '40px Michroma'].map((f) => document.fonts.load(f)));
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }); renderer.setSize(W, H);
+const scene = new THREE.Scene(); studio(renderer, scene);
+const mini = await buildMini('/models/mini.glb'); scene.add(mini.root);
+const cam = new THREE.PerspectiveCamera(24, W / H, 10, 5000);
+const stars = Array.from({ length: 420 }, (_, i) => { const r = (k) => { const s = Math.sin(i * 127.1 + k * 311.7) * 43758.5; return s - Math.floor(s); }; return [r(1) * W, r(2) * H, r(3) * 1.5 + 0.4, r(4) * 0.7 + 0.15]; });
+const starfield = (a, dx = 0) => { for (const [x, y, s, b] of stars) { g.globalAlpha = a * b; g.fillStyle = '#fff'; g.fillRect((x + dx + W) % W, y, s, s); } g.globalAlpha = 1; };
+const text = (s, x, y, size, { font = 'Jost', weight = 400, a = 1, align = 'left', color = '#fff', track = 0 } = {}) => { g.globalAlpha = a; g.fillStyle = color; g.textAlign = align; g.font = `${weight} ${size}px ${font}`; g.letterSpacing = track + 'px'; g.fillText(s, x, y); g.letterSpacing = '0px'; g.globalAlpha = 1; };
+function eye(x, y, R, glow, core) {
+  const r = g.createRadialGradient(x, y, 0, x, y, R);
+  for (const [s, c] of [[0, '#fffbe0'], [0.03 * core, '#ffe27a'], [0.07 * core, '#ff7a1c'], [0.15 * core, '#f0180c'], [0.36, `rgba(${150 * glow | 0},6,6,1)`], [0.66, `rgba(${66 * glow | 0},2,2,1)`], [0.9, '#090000'], [1, '#000']]) r.addColorStop(s, c);
+  g.fillStyle = r; g.beginPath(); g.arc(x, y, R, 0, 7); g.fill();
+  const m = g.createLinearGradient(x - R, y - R, x + R, y + R); m.addColorStop(0, '#f1f2f3'); m.addColorStop(0.45, '#85888d'); m.addColorStop(1, '#d4d6d9');
+  g.strokeStyle = m; g.lineWidth = R * 0.075; g.beginPath(); g.arc(x, y, R * 1.03, 0, 7); g.stroke();
+  g.globalAlpha = 0.55; for (const [a, b, s] of [[-0.42, -0.6, 0.05], [0.1, -0.76, 0.028], [0.45, -0.58, 0.04]]) { g.fillStyle = '#ffe9e2'; g.beginPath(); g.ellipse(x + a * R, y + b * R, s * R * 1.7, s * R, a, 0, 7); g.fill(); } g.globalAlpha = 1;
+}
+function cover(im, z, fx, fy) { const s = Math.max(W / im.width, H / im.height) * z; g.drawImage(im, W / 2 - fx * im.width * s, H / 2 - fy * im.height * s, im.width * s, im.height * s); }
+const shade = (a) => { g.globalAlpha = a; g.fillStyle = '#000'; g.fillRect(0, 0, W, H); g.globalAlpha = 1; };
+const scenes = [
+  [0, 6.8, (t) => { // dawn over a planet
+    starfield(0.9); const k = ease(t / 6), sy = 700 - 250 * k;
+    const s = g.createRadialGradient(W / 2, sy, 0, W / 2, sy, 620); s.addColorStop(0, '#fff'); s.addColorStop(0.07, '#fffbea'); s.addColorStop(0.12, `rgba(255,238,190,${0.55 * k})`); s.addColorStop(0.4, `rgba(190,200,255,${0.13 * k})`); s.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = s; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#020308'; g.beginPath(); g.arc(W / 2, 2350, 1800, 0, 7); g.fill();
+    g.save(); g.shadowColor = '#b9d2ff'; g.shadowBlur = 46; g.strokeStyle = `rgba(214,228,255,${0.35 + 0.6 * k})`; g.lineWidth = 5; g.beginPath(); g.arc(W / 2, 2350, 1800, -Math.PI / 2 - 0.62 * k - 0.05, -Math.PI / 2 + 0.62 * k + 0.05); g.stroke(); g.restore();
+    const a = ease(span(t, 2.6, 3.8)); text('HAL 9000', W / 2, 850, 92, { font: 'Michroma', align: 'center', a, track: 12 }); text('A build guide in two sizes', W / 2, 920, 38, { align: 'center', a: ease(span(t, 3.4, 4.4)), color: '#cfd6e4' });
+  }],
+  [6.8, 15, (t) => { const p = 0.92 + 0.08 * Math.sin(t * 2.2); eye(W / 2, H / 2 + 20, 300 + t * 26, p, 0.9 + 0.1 * Math.sin(t * 3.1)); }],
+  [15, 25.8, (t) => {
+    const r = g.createRadialGradient(620, 640, 0, 620, 640, 900); r.addColorStop(0, '#2a0606'); r.addColorStop(1, '#000'); g.fillStyle = r; g.fillRect(0, 0, W, H);
+    const s = 0.53 + t * 0.002, h = cut.height * s, w = cut.width * s, x = 620 - w / 2, y = 560 - h / 2 + 40 * (1 - ease(t / 1.4)); g.drawImage(cut, x, y, w, h);
+    text('Full size', 1010, 235, 84, { weight: 500, a: ease(span(t, 0.3, 1.2)) });
+    [[2.3, 'Raspberry Pi 5', 'runs everything, no home server', 0, 0], [6.3, 'Camera', 'behind the pinhole', 0.53, 0.212], [4.4, 'Round 480 × 480 display', 'under a clear dome', 0.76, 0.475], [7.5, 'Four-microphone array', 'in the base', 0.8, 0.875]].forEach(([at, a, b, px, py], i) => {
+      const k = ease(span(t, at, at + 0.7)); if (!k) return; const Y = 370 + i * 150, X = 1010;
+      g.globalAlpha = k; g.strokeStyle = '#e5231b'; g.lineWidth = 2.5; g.beginPath(); g.moveTo(X - 26, Y - 16); if (i) { g.lineTo(X - 26 + (x + px * w - X + 26) * k, Y - 16 + (y + py * h - Y + 16) * k); } g.stroke();
+      if (i) { g.fillStyle = '#e5231b'; g.beginPath(); g.arc(X - 26 + (x + px * w - X + 26) * k, Y - 16 + (y + py * h - Y + 16) * k, 7, 0, 7); g.fill(); }
+      text(a, X, Y, 46, { weight: 500, a: k }); text(b, X, Y + 46, 32, { a: k * 0.8, color: '#c9ccd2' });
+    });
+  }],
+  [25.8, 34.2, (t) => {
+    const L = [[paint, 0.42, 0.45], [speaker, 0.5, 0.8], [wired, 0.45, 0.48], [close, 0.45, 0.3]];
+    L.forEach(([im, fx, fy], i) => { const at = i * 2.1, a = ease(span(t, at - 0.35, at + 0.35)); if (!a && i) return; g.globalAlpha = i ? a : 1; cover(im, 1.02 + 0.03 * (t - at), fx, fy + 0.012 * (t - at)); g.globalAlpha = 1; });
+    const s = g.createLinearGradient(0, H * 0.7, 0, H); s.addColorStop(0, 'rgba(0,0,0,0)'); s.addColorStop(1, 'rgba(0,0,0,.8)'); g.fillStyle = s; g.fillRect(0, 0, W, H);
+    ['Print and paint', 'Fit the speaker', 'Wire the carrier', 'Say hello'].forEach((c, i) => text(c, 110, 985, 58, { weight: 500, a: ease(span(t, i * 2.1, i * 2.1 + 0.4)) * (i < 3 ? 1 - ease(span(t, i * 2.1 + 1.75, i * 2.1 + 2.1)) : 1) }));
+  }],
+  [34.2, 42.2, (t) => {
+    const b = g.createLinearGradient(0, 0, 0, H); b.addColorStop(0, '#fbfbfa'); b.addColorStop(1, '#d3d5d8'); g.fillStyle = b; g.fillRect(0, 0, W, H);
+    const ex = ease(span(t, 1.8, 4)) * (1 - ease(span(t, 5.9, 7.5))); mini.setExplode(ex);
+    const az = (-20 - 48 * ease(span(t, 0.4, 4)) + 36 * ease(span(t, 5.6, 8))) * Math.PI / 180, d = 900 + 170 * ex;
+    cam.position.set(Math.sin(az) * d, 170 + 60 * ex, Math.cos(az) * d); cam.lookAt(0, 116, 0); cam.setViewOffset(W, H, -300, 0, W, H); renderer.render(scene, cam); g.drawImage(renderer.domElement, 0, 0);
+    text('Mini', 130, 420, 104, { weight: 500, a: ease(span(t, 0.2, 1)), color: '#111' }); text('70% scale, 243 mm tall', 134, 490, 40, { a: ease(span(t, 0.6, 1.4)), color: '#33363b' }); text('Nine printed parts', 134, 546, 40, { a: ease(span(t, 2, 2.8)), color: '#33363b' }); text('Talks to a brain on your network', 134, 602, 40, { a: ease(span(t, 4.2, 5)), color: '#33363b' });
+  }],
+  [42.2, 48.4, (t) => {
+    [['BOM', 'Parts and budget', '#1d4e9e'], ['PRT', 'Print and paint', '#8b1d5b'], ['ASM', 'Assembly', '#b3261e'], ['WIR', 'Wiring', '#0b6b62'], ['SFT', 'Software', '#33338f'], ['VOX', 'Voice', '#a34a06'], ['EYE', 'Firmware', '#7a1414'], ['FLT', 'Troubleshooting', '#374151']].forEach(([c, n, col], i) => {
+      const k = ease(span(t, i * 0.22, i * 0.22 + 0.4)), x = (i % 4) * 480, y = (i >> 2) * 540; g.globalAlpha = k; g.fillStyle = col; g.fillRect(x + 6, y + 6, 468, 528); g.globalAlpha = 1;
+      text(c, x + 44, y + 300, 96, { font: 'Michroma', a: k }); text(n, x + 48, y + 368, 36, { a: k });
+    });
+  }],
+  [48.4, 56, (t) => { starfield(ease(t / 2) * 0.7, t * 4); eye(W / 2, 410, 250, 0.95 + 0.06 * Math.sin(t * 2.4), 1); text('hal9000.salo.cloud', W / 2, 870, 66, { font: 'Michroma', align: 'center', a: ease(span(t, 3.2, 4.2)) }); }],
+];
+window.DURATION = 56;
+window.frame = (t) => {
+  g.globalAlpha = 1; g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+  const [a, b, fn] = scenes.find(([a, b]) => t >= a && t < b) ?? scenes.at(-1);
+  g.save(); fn(t - a); g.restore();
+  shade(Math.max(1 - ease((t - a) / 0.5), ease((t - b + 0.45) / 0.45)));
+};
+window.ready = true;
+</script>

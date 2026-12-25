@@ -1,0 +1,27 @@
+---
+---
+<div class="calc">
+  <label for="mins">Conversation per day: <output id="mins-out">10 minutes</output></label>
+  <input id="mins" type="range" min="1" max="60" value="10" />
+  <div class="bars" id="cost-bars" aria-live="polite"></div>
+  <p class="calc-total"><b id="cost-total"></b> a month</p>
+</div>
+<script>
+  // Rates read from the providers' price pages on 25 December 2026; usage per minute is an estimate (see the page text).
+  const DEEPGRAM_PER_MIN = 0.0065;
+  const CLAUDE_PER_MIN = 0.02;
+  const VOICE_CHARS_PER_MIN = 320;
+  const VOICE_PLANS = [{ name: 'Pro plan', usd: 5, chars: 100_000 }, { name: 'Startup plan', usd: 49, chars: 1_250_000 }];
+  const range = document.querySelector<HTMLInputElement>('#mins')!;
+  const draw = () => {
+    const day = Number(range.value), month = day * 30;
+    const plan = VOICE_PLANS.find((p) => p.chars >= month * VOICE_CHARS_PER_MIN) ?? VOICE_PLANS[1];
+    const rows: [string, number][] = [['Ears: Deepgram Flux', month * DEEPGRAM_PER_MIN], ['Brain: Claude', month * CLAUDE_PER_MIN], [`Voice: Cartesia ${plan.name}`, plan.usd]];
+    const top = Math.max(...rows.map((r) => r[1]));
+    document.querySelector('#mins-out')!.textContent = `${day} minute${day === 1 ? '' : 's'}`;
+    document.querySelector('#cost-bars')!.innerHTML = rows.map(([n, v]) => `<div><span>${n}</span><i style="width:${(v / top) * 100}%"></i><b>$${v.toFixed(2)}</b></div>`).join('');
+    document.querySelector('#cost-total')!.textContent = `$${rows.reduce((s, r) => s + r[1], 0).toFixed(2)}`;
+  };
+  range.addEventListener('input', draw);
+  draw();
+</script>

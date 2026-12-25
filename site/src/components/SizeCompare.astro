@@ -1,0 +1,14 @@
+---
+// Drawn to scale: 1 unit = 1 mm. Frame sizes from mini_case.py.
+const hal = (w: number, h: number, x: number, base: number, eyeR: number, grill: number) => ({ w, h, x, y: base - h, eyeR, grill });
+const both = [{ ...hal(116, 347.7, 70, 380, 27, 64.7), n: 'Full size' }, { ...hal(81.2, 243.4, 262, 380, 24.6, 46), n: 'Mini' }];
+---
+<svg class="dia size" viewBox="0 0 400 430" role="img" aria-label="To scale: full size is 116 by 348 millimetres, the mini is 81 by 243 millimetres">
+  <path d="M0 380H400" stroke="#8a8d92" stroke-width="1"/>
+  {both.map((b) => { const t = 5, fy = b.y + b.h - t - b.grill, ey = fy - (b.h - b.grill - 2 * t) * 0.26; return (<g>
+    <rect x={b.x} y={b.y} width={b.w} height={b.h} fill="#b9bcc0"/><rect x={b.x + 4} y={b.y + 4} width={b.w - 8} height={fy - b.y - 6} fill="#0a0a0b"/><rect x={b.x + 4} y={fy + 2} width={b.w - 8} height={b.grill - 1} fill="#7e8187"/>
+    <rect x={b.x + b.w * 0.1} y={b.y + b.w * 0.09} width={b.w * 0.45} height={b.w * 0.155} fill="#5c9eda"/><rect x={b.x + b.w * 0.55} y={b.y + b.w * 0.09 + 0.6} width={b.w * 0.35} height={b.w * 0.155 - 1.2} fill="none" stroke="#5c9eda" stroke-width="1.2"/>
+    <circle cx={b.x + b.w / 2} cy={ey} r={b.eyeR + 3} fill="#c9cbce"/><circle cx={b.x + b.w / 2} cy={ey} r={b.eyeR} fill="#4a0303"/><circle cx={b.x + b.w / 2} cy={ey} r={b.eyeR * 0.55} fill="#c4120b"/><circle cx={b.x + b.w / 2} cy={ey} r={b.eyeR * 0.14} fill="#ffe27a"/>
+    <path d={`M${b.x - 14} ${b.y}V380M${b.x - 18} ${b.y}h8M${b.x - 18} 380h8`} stroke="currentColor" stroke-width="1" fill="none"/><text x={b.x - 20} y={b.y + b.h / 2} transform={`rotate(-90 ${b.x - 20} ${b.y + b.h / 2})`} text-anchor="middle" font-size="13" fill="currentColor">{Math.round(b.h)} mm</text>
+    <text x={b.x + b.w / 2} y="402" text-anchor="middle" font-size="16" font-weight="600" fill="currentColor">{b.n}</text><text x={b.x + b.w / 2} y="420" text-anchor="middle" font-size="13" fill="currentColor">{Math.round(b.w)} mm wide</text></g>); })}
+</svg>

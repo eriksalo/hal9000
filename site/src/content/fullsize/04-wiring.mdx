@@ -1,0 +1,43 @@
+---
+title: Wire it on the bench
+nav: Bench wiring
+code: WIR
+color: '#0b6b62'
+summary: Four cables and a ribbon. Leave the case open.
+image: carrier-back
+imageAlt: Display controller board on the back of the first carrier
+---
+<WiringFull />
+
+Do this on a desk with the Pi unpowered. You will move it all into the cabinet at the end.
+
+<Step title="Connect the camera ribbon" img="inside-v1" alt="Raspberry Pi with the orange camera ribbon attached, inside the first version of the case" caption="First version of the build. The orange ribbon is the camera cable.">
+The Pi 5 has a narrow 22-pin connector and the camera a wider 15-pin one, so use the cable made for the Pi 5.
+
+Lift the latch, push the ribbon in squarely, press the latch down. Do the same at the camera.
+
+<Note kind="warn">The camera is only detected at boot. Never plug the ribbon in while the Pi is on.</Note>
+</Step>
+
+<Step title="Plug the speaker into the microphone array" img="speaker-fit" alt="Visaton speaker with red and black leads next to the ReSpeaker array" caption="Visaton speaker and ReSpeaker array, with the short red and black lead between them.">
+Fit a JST plug to the speaker lead and plug it into the ReSpeaker's speaker socket. Red goes to +.
+
+The speaker belongs here and not on the Pi: the array has to know what HAL is saying in order to subtract it from what the microphones hear.
+</Step>
+
+<Step title="Connect the array and the display by USB">
+- ReSpeaker USB-C to a USB port on the Pi
+- Display USB-C to another USB port on the Pi
+
+Use cables that carry data. The display gets its power and its live eye data over this cable, and falls back to Wi-Fi if the data link is missing.
+</Step>
+
+<Step title="Connect power last">
+Plug the 5 V, 5 A supply into the Pi's own USB-C socket. Hold off until the [next chapter](/fullsize/pi-setup/) has given you a prepared microSD card.
+</Step>
+
+## The eye's ribbon
+
+<Fig img="display-back" alt="Back of the round display with its flat orange cable" caption="The back of the display. The flat cable runs to the green controller board, which carries the USB-C socket." />
+
+The round display and its controller board are separate, joined by a flat cable. Bend it gently and never crease it.

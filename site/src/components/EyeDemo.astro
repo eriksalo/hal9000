@@ -1,0 +1,34 @@
+---
+const looks = [
+  ['idle', 'Idle', 'Slow red pulse. Waiting for the wake phrase.'],
+  ['listening', 'Listening', 'Bright red. Your turn to talk.'],
+  ['thinking', 'Thinking', 'Gold. Working on an answer.'],
+  ['speaking', 'Speaking', 'Amber, flickering with HAL’s voice.'],
+  ['snarky', 'Snarky', 'Dim, cool amber with a tight core. Unimpressed.'],
+  ['amused', 'Amused', 'Bright gold with quick ripples.'],
+  ['ominous', 'Ominous', 'Deep red, pinpoint core, dead still.'],
+  ['pleased', 'Pleased', 'Soft, steady and warm.'],
+  ['confused', 'Confused', 'Gold and jittery.'],
+  ['alert', 'Alert', 'Bright, with a wide core.'],
+];
+---
+<div class="eyedemo">
+  <div class="lens"><canvas width="480" height="480" aria-label="Animated HAL eye"></canvas></div>
+  <div>
+    <p class="say" aria-live="polite">{looks[0][2]}</p>
+    <div class="group"><span>States</span>{looks.slice(0, 4).map(([id, n, d], i) => <button type="button" data-look={id} data-say={d} aria-pressed={i === 0 ? 'true' : 'false'}>{n}</button>)}</div>
+    <div class="group"><span>Moods</span>{looks.slice(4).map(([id, n, d]) => <button type="button" data-look={id} data-say={d} aria-pressed="false">{n}</button>)}</div>
+  </div>
+</div>
+<script>
+  import { startEye } from '../scripts/eye.js';
+  for (const root of document.querySelectorAll<HTMLElement>('.eyedemo')) {
+    const set = startEye(root.querySelector('canvas')!, { follow: true });
+    const buttons = [...root.querySelectorAll<HTMLButtonElement>('button')];
+    for (const b of buttons) b.addEventListener('click', () => {
+      buttons.forEach((o) => o.setAttribute('aria-pressed', String(o === b)));
+      root.querySelector('.say')!.textContent = b.dataset.say!;
+      set(b.dataset.look!);
+    });
+  }
+</script>

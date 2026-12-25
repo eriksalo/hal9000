@@ -1,0 +1,64 @@
+---
+title: Add accounts and a voice
+nav: Accounts and voice
+code: VOX
+color: '#a34a06'
+summary: Three keys, one settings file.
+---
+<Step title="Create the accounts">
+| Service | Job | What you need |
+| --- | --- | --- |
+| [Anthropic](https://console.anthropic.com) | Thinking | API key |
+| [Deepgram](https://deepgram.com) | Speech to text | API key. New accounts start with $200 of credit |
+| [Cartesia](https://cartesia.ai) | HAL's voice | API key and a voice ID |
+
+Set a monthly spending limit wherever the service offers one.
+</Step>
+
+<Step title="Choose a voice">
+- **Cloud voice.** In Cartesia, pick a calm, low, unhurried voice and copy its ID. If you clone a voice, use recordings you have the right to use.
+- **Local voice.** Set `TTS_PROVIDER=piper` and HAL speaks with the community HAL model you downloaded. It is free and needs no Cartesia account, but sounds less natural.
+</Step>
+
+<Step title="Fill in the settings file">
+```bash
+cd ~/hal9000/backend_pipecat
+cp .env.example .env
+chmod 600 .env
+nano .env
+```
+
+Set these and leave the rest alone for now:
+
+```ini
+ANTHROPIC_API_KEY=...
+DEEPGRAM_API_KEY=...
+CARTESIA_API_KEY=...
+CARTESIA_VOICE_ID=...
+PERSON_NAME=Dave
+TIMEZONE=America/Denver
+STT_KEYTERMS=HAL,Dave,Discovery
+CAMERA_ROTATE_180=true
+```
+
+- `STT_KEYTERMS`: add names in your household so they are heard correctly.
+- `CAMERA_ROTATE_180`: `true` if the camera is mounted upside down, otherwise `false`.
+- Leave the audio device numbers empty, so HAL follows the default you set.
+
+<Note kind="warn">Never commit `.env`. It holds your keys, and Git already ignores it.</Note>
+</Step>
+
+<Step title="Have a first conversation">
+This skips the camera and the wake phrase:
+
+```bash
+source ~/hal9000/.venv/bin/activate
+python hal_local.py --person Dave
+```
+
+Say something. When you have finished, say goodbye.
+</Step>
+
+## Film quotes
+
+HAL can answer famous requests with sound clips if you put your own in place. The film's audio is under copyright, so none is included here.

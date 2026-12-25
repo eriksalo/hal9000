@@ -1,0 +1,29 @@
+---
+title: Parts and budget
+nav: Parts and budget
+code: BOM
+color: '#1d4e9e'
+summary: Tick what you need and the total follows.
+---
+<Bom build="fullsize" />
+
+## Where not to save money
+
+<Note kind="warn" title="The power supply">
+Raspberry Pi 5, display, camera and microphone array together need more than 3 A at 5 V. Large laptop chargers do not help: their extra watts are only offered at 9 to 20 V. Three such chargers, 45 to 65 W, all left this HAL short of power, with a dark eye and a missing microphone. Buy one that states **5 V at 5 A**, and use its own cable.
+</Note>
+
+- **Microphone array.** The echo cancellation happens on the ReSpeaker itself, which is why the speaker plugs into it and not into the Pi.
+- **Display.** The eye firmware targets the VIEWE board. Another 480 × 480 round ESP32-S3 display can work, but you would have to port the display driver.
+
+## Tools
+
+- 3D printer
+- Small hex and Phillips drivers
+- Soldering iron or crimper for the speaker plug
+- Sandpaper, 220 to 400 grit
+- A computer with USB for flashing the eye
+
+## Running costs
+
+HAL uses three paid services. [Work out your monthly cost](/reference/running-costs/).

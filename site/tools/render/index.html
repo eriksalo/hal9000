@@ -1,0 +1,23 @@
+<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:transparent}canvas{display:block}</style>
+<script type="module">
+import * as THREE from 'three';
+import { buildMini, studio } from './scene.js';
+const W = innerWidth, H = innerHeight;
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1); renderer.setSize(W, H); document.body.append(renderer.domElement);
+const scene = new THREE.Scene(); studio(renderer, scene);
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000), new THREE.ShadowMaterial({ opacity: 0.35 }));
+floor.rotation.x = -Math.PI / 2; floor.position.y = -0.1; floor.receiveShadow = true; scene.add(floor);
+const mini = await buildMini('/models/mini.glb'); scene.add(mini.root);
+const cam = new THREE.PerspectiveCamera(24, W / H, 10, 5000);
+window.shot = ({ az = 0, el = 8, dist = 800, ty = 120, tz = 0, explode = 0, show = null, hide = [], floorOn = true, pale = false }) => {
+  mini.parts.faceplate.material.color.set(pale ? 0x54585f : 0x0b0b0d);
+  floor.visible = floorOn;
+  mini.setExplode(explode);
+  for (const [k, m] of Object.entries(mini.parts)) m.visible = (!show || show.includes(k)) && !hide.includes(k);
+  const a = az * Math.PI / 180, e = el * Math.PI / 180;
+  cam.position.set(Math.sin(a) * Math.cos(e) * dist, ty + Math.sin(e) * dist, tz + Math.cos(a) * Math.cos(e) * dist);
+  cam.lookAt(0, ty, tz); renderer.render(scene, cam);
+};
+window.ready = true;
+</script>

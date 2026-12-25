@@ -1,0 +1,33 @@
+---
+title: Memory and privacy
+nav: Memory and privacy
+code: MEM
+color: '#8b1d5b'
+summary: HAL has a camera and a microphone. Know what he keeps.
+---
+## What leaves your home
+
+| Data | When | Where to |
+| --- | --- | --- |
+| Your voice | From the wake phrase until goodbye | Deepgram |
+| The text of the conversation, and what HAL remembers about you | During a conversation, and once after it | Anthropic |
+| HAL's answers | As he speaks them | Cartesia |
+| A camera picture | Only when HAL uses his "look" tool | Anthropic |
+
+While HAL is idle, no sound or picture leaves your network.
+
+## What stays
+
+- **Faces** are stored as lists of numbers, on the Pi or in the brain's `data` folder.
+- **People** each have a folder with facts, summaries and full transcripts. HAL keeps conversations until you delete them.
+- **HAL's own notes** are plain text files. You can read and edit them.
+
+## Make HAL forget someone
+
+Stop HAL, delete that person's folder under `memory/people/`, and remove their entry from the face database. HAL also keeps a searchable copy of old conversations in `memory/qdrant`. To be thorough, delete that folder too. That clears this index for everyone, but not the other people's folders.
+
+## Good manners
+
+- Tell visitors that HAL has a camera and remembers people.
+- Keep the dashboard on your own network. It has no password.
+- Recording rules differ from place to place. Check yours before you put HAL in an office or shop.
