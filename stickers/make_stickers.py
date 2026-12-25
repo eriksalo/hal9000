@@ -6,7 +6,9 @@ Writes a full-sheet version and two that use a single label of a white Avery 516
 The art (hal_label_art.json) is traced from a photo of the kit decal: outlined letters, HAL against
 the divide, black field framed in blue on three sides.
 
-A laser prints no white: the letters are bare stock, so use white labels, not clear ones.
+A laser prints no white: the letters are bare stock. White labels go on any faceplate. The clear
+version (one 4 x 3.33" label of a 6-up sheet) is for the faceplate with the white inlay: the inlay is
+the visible label, and the sticker is larger all round so its edge disappears on the black.
 """
 from __future__ import annotations
 
@@ -38,6 +40,15 @@ LABEL_TOP = 0.5 * 25.4
 LABEL_PITCH_X = 2.75 * 25.4
 COLUMNS = ("left", "center", "right")
 ROWS = 10
+
+
+# Clear 6-up sheet of 4 x 3.33" labels (Avery 5164 layout), mm
+CLEAR_W = 4.0 * 25.4
+CLEAR_H = 10.0 / 3 * 25.4
+CLEAR_LEFT = 0.15625 * 25.4
+CLEAR_TOP = 0.5 * 25.4
+CLEAR_PITCH_X = 4.1875 * 25.4
+CLEAR_OVERLAP = 1.0  # label_overlap in mini_case.py
 
 
 @dataclass(frozen=True)
@@ -140,6 +151,52 @@ def draw_label_outlines(c: Canvas) -> None:
             c.roundRect(x * mm, y * mm, LABEL_W * mm, LABEL_H * mm, 2 * mm)
 
 
+def draw_clear_stack(c: Canvas, art: Art, x: float, y: float, rows: int, upright: bool = False) -> None:
+    """Oversize stickers for the white inlay, sharing cut lines; the edge of the blue is the cut line."""
+    size = Size(MINI.width + 2 * CLEAR_OVERLAP, MINI.height + 2 * CLEAR_OVERLAP)
+    c.saveState()
+    c.translate((x + (rows * size.height if upright else 0)) * mm, y * mm)
+    if upright:
+        c.rotate(90)
+    c.setFillColor(BLUE)
+    c.rect(0, 0, size.width * mm, rows * size.height * mm, stroke=0, fill=1)
+    c.setStrokeColor(BLACK)
+    c.setLineWidth(0.25)
+    for row in range(rows):
+        c.saveState()
+        c.translate(CLEAR_OVERLAP * mm, 0)
+        draw_art(c, art, MINI, row * size.height + CLEAR_OVERLAP)
+        c.restoreState()
+        if row:
+            for start, end in ((-1.3, -0.3), (size.width + 0.3, size.width + 1.3)):
+                c.line(start * mm, row * size.height * mm, end * mm, row * size.height * mm)
+    c.restoreState()
+
+
+def clear_origin(position: int) -> tuple[float, float]:
+    """Lower-left corner of clear label 1..6 (left to right, top to bottom), mm."""
+    row, column = divmod(position - 1, 2)
+    return CLEAR_LEFT + column * CLEAR_PITCH_X, letter[1] / mm - CLEAR_TOP - (row + 1) * CLEAR_H
+
+
+def write_clear_sheet(output: Path, art: Art, position: int, offset: tuple[float, float], outlines: bool = False) -> None:
+    """Seven stickers on one label: five lying down, two standing beside them."""
+    c = new_canvas(output, "HAL 9000 nameplates for the white inlay, clear 4 x 3.33 in label")
+    x, y = clear_origin(position)
+    x, y = x + offset[0], y + offset[1]
+    height, width = MINI.height + 2 * CLEAR_OVERLAP, MINI.width + 2 * CLEAR_OVERLAP
+    draw_clear_stack(c, art, x + 1.7, y + (CLEAR_H - 5 * height) / 2, rows=5)
+    draw_clear_stack(c, art, x + CLEAR_W - 1.7 - 2 * height, y + (CLEAR_H - width) / 2, rows=2, upright=True)
+    if outlines:
+        c.setStrokeColor(BLACK)
+        c.setLineWidth(0.4)
+        for label in range(1, 7):
+            left, bottom = clear_origin(label)
+            c.roundRect(left * mm, bottom * mm, CLEAR_W * mm, CLEAR_H * mm, 2 * mm)
+        draw_ruler(c, 20, 6)
+    c.save()
+
+
 def new_canvas(output: Path, title: str) -> Canvas:
     c = Canvas(str(output), pagesize=letter)
     c.setTitle(title)
@@ -178,6 +235,7 @@ def main() -> None:
     parser.add_argument("--art", type=Path, default=Path(__file__).with_name("hal_label_art.json"))
     parser.add_argument("--row", type=int, choices=range(1, ROWS + 1), default=1, help="label row, 1 = top")
     parser.add_argument("--col", choices=COLUMNS, default="center", help="outer columns lose cut marks at the page edge")
+    parser.add_argument("--clear-position", type=int, choices=range(1, 7), default=1, help="clear label to fill, 1 = top left, 2 = top right")
     parser.add_argument("--offset-x", type=float, default=0.0, help="move the label art right, mm")
     parser.add_argument("--offset-y", type=float, default=0.0, help="move the label art up, mm")
     parser.add_argument("--dry-run", action="store_true", help="print what would be written")
@@ -190,6 +248,9 @@ def main() -> None:
     test = args.out / "hal9000_avery5160_TEST_plain_paper.pdf"
     log.info(f"{full}: 18 mini, 5 full-size")
     log.info(f"{one}, {two}, {test}: label at row {args.row} {args.col}")
+    clear = args.out / "hal9000_clear_6up.pdf"
+    clear_test = args.out / "hal9000_clear_6up_TEST_plain_paper.pdf"
+    log.info(f"{clear}, {clear_test}: 7 on clear label {args.clear_position}")
     if args.dry_run:
         return
     art = load_art(args.art)
@@ -199,6 +260,9 @@ def main() -> None:
     write_label_sheet(one, art, x, y, count=1)
     write_label_sheet(two, art, x, y, count=2)
     write_label_sheet(test, art, x, y, count=1, outlines=True)
+    offset = (args.offset_x, args.offset_y)
+    write_clear_sheet(clear, art, args.clear_position, offset)
+    write_clear_sheet(clear_test, art, args.clear_position, offset, outlines=True)
 
 
 if __name__ == "__main__":

@@ -104,6 +104,11 @@ class Params:
     label_full_h: float = 18.0
     label_depth: float = 0.0  # 0 = solid face, sticker goes on the surface; >0 cuts a recess
 
+    # White inlay, flush in the faceplate front, that shows through a sticker on clear stock. Toner on
+    # clear film is see-through, so the inlay is the label you see; the sticker overlaps it all round
+    # and its overlap, blue on black, looks black.
+    label_inlay_t: float = 0.8  # four 0.2 layers
+    label_overlap: float = 1.0  # clear sticker past the inlay, per side; 0 for a white sticker
     # Jig that places the label: drops into the shell's top corners, on the faceplate.
     jig_t: float = 2.0  # half sits in the recess, half stands proud
     jig_bar: float = 10.0  # bar below the label; ends above the camera hole
@@ -710,14 +715,21 @@ def label_size(p: Params) -> tuple[float, float]:
     return p.label_full_w * p.scale, p.label_full_h * p.scale
 
 
+def build_label_inlay(p: Params, d: Dims) -> cq.Workplane:
+    """White plate that fills the faceplate front where the label goes, in faceplate coordinates."""
+    width, height = label_size(p)
+    top = d.face_y1 - d.face_y0 - 2 * p.fit - label_margin(p, d.panel_w)
+    return box(-width / 2, width / 2, top - height, top, 0, p.label_inlay_t)
+
+
 def build_label_jig(p: Params, d: Dims) -> cq.Workplane:
     """Frame that drops into the shell's top corners, on the faceplate, with a window for the label.
 
     y=0 is the jig's top edge, against the shell's top wall; z=0 lies on the faceplate and on the bed.
     """
     half_w = d.panel_w / 2 - p.jig_fit
-    label_w, label_h = label_size(p)
-    label_top = label_margin(p, d.panel_w)
+    label_w, label_h = (side + 2 * p.label_overlap for side in label_size(p))
+    label_top = label_margin(p, d.panel_w) - p.label_overlap
     bottom = -(label_top + label_h + p.jig_bar)
     win_w, win_h = label_w + 2 * p.jig_window_fit, label_h + 2 * p.jig_window_fit
     window = cq.Workplane("XY").box(win_w, win_h, p.jig_t, centered=(True, True, False))
@@ -916,6 +928,66 @@ def assign_plates(project: Path) -> None:
             archive.writestr(info.filename, config.encode("utf-8") if info.filename == config_name else data)
 
 
+def mesh_xml(object_id: int, part: cq.Workplane) -> str:
+    vertices, triangles = part.val().tessellate(0.02, 0.2)
+    points = "".join(f'<vertex x="{v.x:.5f}" y="{v.y:.5f}" z="{v.z:.5f}"/>' for v in vertices)
+    faces = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in triangles)
+    return f'<object id="{object_id}" type="model"><mesh><vertices>{points}</vertices><triangles>{faces}</triangles></mesh></object>'
+
+
+# object name, bed x and y of the model origin, [(part name, filament slot in the template project)]
+LABEL_PLATE = (
+    ("faceplate white label", 70.0, 33.0, (("faceplate white label", 1), ("label inlay", 2))),
+    ("label jig", 175.0, 215.0, (("label jig", 1),)),
+)
+LABEL_PLATE_TOWER = ("150", "90")
+
+
+def export_label_3mf(parts: dict[str, cq.Workplane], template: Path, target: Path) -> None:
+    """One plate: the two-colour faceplate and the jig, with the template project's printer and filaments."""
+    with zipfile.ZipFile(template) as archive:
+        settings = json.loads(archive.read("Metadata/project_settings.config"))
+        content_types = archive.read("[Content_Types].xml")
+        rels = archive.read("_rels/.rels")
+    settings["wipe_tower_x"], settings["wipe_tower_y"] = [LABEL_PLATE_TOWER[0]], [LABEL_PLATE_TOWER[1]]
+    settings["support_filament"] = settings["support_interface_filament"] = "1"  # no white in the camera hole
+    objects = items = config = instances = ""
+    next_id = 1
+    for name, bed_x, bed_y, members in LABEL_PLATE:
+        components = part_config = ""
+        for part_name, slot in members:
+            objects += mesh_xml(next_id, parts[part_name])
+            components += f'<component objectid="{next_id}" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>'
+            part_config += (
+                f'<part id="{next_id}" subtype="normal_part"><metadata key="name" value="{part_name}"/>'
+                f'<metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/><metadata key="extruder" value="{slot}"/>'
+                f'<metadata key="sparse_infill_density" value="{"100%" if part_name == "label inlay" else settings["sparse_infill_density"]}"/></part>'
+            )
+            next_id += 1
+        objects += f'<object id="{next_id}" type="model"><components>{components}</components></object>'
+        items += f'<item objectid="{next_id}" transform="1 0 0 0 1 0 0 0 1 {bed_x} {bed_y} 0" printable="1"/>'
+        config += (
+            f'<object id="{next_id}"><metadata key="name" value="{PART_PREFIX}{name}"/>'
+            f'<metadata key="extruder" value="{members[0][1]}"/>{part_config}</object>'
+        )
+        instances += INSTANCE_XML.format(object_id=next_id, identify_id=100 + next_id)
+        next_id += 1
+    model = (
+        '<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="en-US" '
+        'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021">'
+        '<metadata name="Application">BambuStudio-02.09.02.65</metadata><metadata name="BambuStudio:3mfVersion">1</metadata>'
+        f"<resources>{objects}</resources><build>{items}</build></model>"
+    )
+    plate = PLATE_XML.format(number=1, title="faceplate with white label + jig", instances=instances)
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml", content_types)
+        archive.writestr("_rels/.rels", rels)
+        archive.writestr("3D/3dmodel.model", model)
+        archive.writestr("Metadata/project_settings.config", json.dumps(settings, indent=1))
+        archive.writestr("Metadata/model_settings.config", f'<?xml version="1.0" encoding="UTF-8"?>\n<config>\n{config}\n{plate}</config>\n')
+    log.info(f"wrote {target}")
+
+
 def export_preview(parts: dict[str, cq.Workplane], out_dir: Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     for name, part in parts.items():
@@ -929,7 +1001,7 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=Path(__file__).parent / "out")
     parser.add_argument("--3mf", dest="make_3mf", action="store_true", help="also write a Bambu Studio P1S project")
     parser.add_argument("--bambu-studio", type=Path, default=Path("C:/Program Files/Bambu Studio/bambu-studio.exe"))
-    parser.add_argument("--label-jig", action="store_true", help="export only the label jig")
+    parser.add_argument("--label-only", action="store_true", help="export only the white-label faceplate, its inlay, the jig and their project")
     parser.add_argument("--dry-run", action="store_true", help="print dimensions, write nothing")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -939,8 +1011,15 @@ def main() -> None:
     report(p, d)
     if args.dry_run:
         return
-    export({"label jig": build_label_jig(p, d)}, args.out)
-    if args.label_jig:
+    inlay = build_label_inlay(p, d)
+    label_parts = {
+        "faceplate white label": build_faceplate(p, d).cut(inlay),
+        "label inlay": inlay,
+        "label jig": build_label_jig(p, d),
+    }
+    export(label_parts, args.out)
+    export_label_3mf(label_parts, args.out / "Hal9000 mini - 3 plates.3mf", args.out / "Hal9000 mini - faceplate white label.3mf")
+    if args.label_only:
         return
     parts = {
         "shell": build_shell(p, d),

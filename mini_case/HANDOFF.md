@@ -66,6 +66,7 @@ Check after every change:
 
 - Shell walls 2.5 mm seen from the front, panels sunk 1 mm; thicker behind is fine.
 - Faceplate is solid: no recess for the HAL 9000 label (`label_depth = 0`).
+  `faceplate white label` is the variant with a flush white inlay for a clear sticker; see the README.
 - Silver ring around the eye (asked for 2026-12-23, replaces the earlier "no bezel"): 49.4 mm bore, 55.4 mm outside, close around the dome, which the owner measured
   at 49 mm at the faceplate front (`dome_front_dia`). An earlier 67.5 mm ring, scaled from the prop, was rejected.
   Glued on, no locating pegs (owner's choice). Its 3 mm width is by eye, not from a blueprint (`eye_ring_w`). Mic holes are at 36 mm, from that larger ring; the faceplate did not change. Dome hole is exactly 50.0 mm; a 1.5 mm ring on the back locates the 56 mm flange; the

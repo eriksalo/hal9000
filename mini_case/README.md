@@ -66,13 +66,24 @@ the path). The layout is `BED_LAYOUT` in `mini_case.py`.
 
 ## HAL 9000 label
 
-The sticker is 65.1 x 12.6 mm, 5.35 mm from the top and sides of the faceplate. Print it on a white
-Avery 5160 label at 100 % with `../stickers/hal9000_avery5160_1_per_label.pdf` (`make_stickers.py --row
---col` picks another label on the sheet). Not on clear stock: a laser prints no white.
+The label is 65.1 x 12.6 mm, 5.35 mm from the top and sides of the faceplate. A laser prints no white, so
+the white comes from the plastic:
 
-`out/Hal9000 mini - label jig.stl` places it: flat side down, no supports. Lay it on the faceplate in the
-shell's top corners, arrows up, push it against the top wall, and set the sticker in the window
-(0.3 mm clearance per side). Rebuild only the jig with `python mini_case.py --label-jig`.
+- `out/Hal9000 mini - faceplate white label.3mf`: the faceplate in black with a 0.8 mm white inlay flush in
+  its front, and the jig, on one P1S plate (black in slot 1, white in slot 2; printer and filaments from the
+  three-plate project). Same faceplate otherwise. The STLs `faceplate white label` and `label inlay` share
+  one origin.
+- `../stickers/hal9000_clear_6up.pdf`: seven stickers on one clear 4 x 3.33" label. They are 67.1 x 14.6 mm,
+  1 mm past the inlay all round (`label_overlap`). Toner on clear film is see-through, so the overlap looks
+  black on the black plate and the inlay's edge is the edge you see.
+- `out/Hal9000 mini - label jig.stl`: lies on the faceplate in the shell's top corners, arrows up, pushed
+  against the top wall; 0.3 mm clearance per side around the sticker.
+
+For the plain black faceplate use a white Avery 5160 label (`../stickers/hal9000_avery5160_1_per_label.pdf`,
+65.1 x 12.6 mm) and rebuild the jig with `label_overlap = 0`. `python mini_case.py --label-only` rebuilds
+just these parts.
+
+![Simulated label: centred, and 0.3 mm off](preview_label.png)
 
 ![Label jig](preview_label_jig.png)
 
