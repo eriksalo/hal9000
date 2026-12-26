@@ -5,6 +5,7 @@ import { getChapters } from '../data/chapters';
 import Step from '../components/Step.astro';
 import Note from '../components/Note.astro';
 import Fig from '../components/Fig.astro';
+import Shots from '../components/Shots.astro';
 import Bom from '../components/Bom.astro';
 import CostCalc from '../components/CostCalc.astro';
 import EyeDemo from '../components/EyeDemo.astro';
@@ -30,5 +31,5 @@ for (const [, heading, step] of (chapter.body ?? '').matchAll(/^(?:## (.+)|<Step
 }
 ---
 <Guide chapter={chapter} toc={toc}>
-  <Content components={{ Step, Note, Fig, Bom, CostCalc, EyeDemo, MiniViewer, FlowDiagram, WiringFull, MiniNetwork, SizeCompare, CableRoute }} />
+  <Content components={{ Step, Note, Fig, Shots, Bom, CostCalc, EyeDemo, MiniViewer, FlowDiagram, WiringFull, MiniNetwork, SizeCompare, CableRoute }} />
 </Guide>

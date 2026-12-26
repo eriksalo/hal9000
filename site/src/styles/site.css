@@ -60,6 +60,7 @@ button { cursor: pointer; }
 figure { margin: 0; } figcaption { margin-top: 8px; font-size: 14px; color: var(--mute); line-height: 1.45; }
 .zoom { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; } .zoom img { width: 100%; max-height: 460px; object-fit: cover; border-radius: 5px; } .zoom img.tall { object-position: 50% 30%; }
 img.render { background: linear-gradient(#f6f6f4, #cfd2d5); object-fit: contain !important; padding: 16px; } .fig { margin: 26px 0; } .fig img { max-height: 560px; }
+.zoom img.shot { max-height: none; height: auto; object-fit: contain; border: 1px solid #111; } .zoom img.shot[src*="eye-screen"] { border: 0; } .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 340px)); gap: 24px; align-items: start; margin: 26px 0; }
 .done { display: inline-flex; align-items: center; gap: 10px; margin-top: 16px; min-height: 44px; cursor: pointer; font-weight: 600; } input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--red); flex: none; }
 .note { margin: 24px 0; padding: 18px 22px; background: #e4edf9; border-radius: 5px; } .note.warn { background: #ffe3dc; } .note.status { background: #fdf0c4; } .note > strong { display: block; font: 600 18px var(--display); margin-bottom: 4px; } .note p:last-child, .note ul:last-child { margin-bottom: 0; } .step .note { margin: 16px 0 0; }
 

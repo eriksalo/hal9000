@@ -42,11 +42,19 @@ If the board is not found, hold BOOT and tap the power button.
 </Step>
 
 <Step title="Join your Wi-Fi">
-The mini opens its own hotspot and shows its name. Join it with your phone and give it your Wi-Fi details.
+1. The mini opens its own hotspot, named **Xiaozhi-** and four characters, and shows the name on its screen. Join it with your phone. There is no password.
+2. The setup page opens by itself. If not, go to `http://192.168.4.1`.
+3. Tap your network, type its password and press **Connect**.
+
+The mini only sees 2.4 GHz networks.
+
+<Shots shots={[{ img: 'wifi-mini-form', alt: 'The mini setup page on a phone: Wi-Fi name, password, Connect button and a list of networks', caption: 'The setup page, with made-up networks. It comes from the firmware the mini is built on, so it has no HAL styling.' }]} />
 </Step>
 
 <Step title="Pair it with the brain">
-The screen shows a six-digit code. Type it into the **Devices** panel of the dashboard. The brain sends back the address and token, and the eye lights up.
+The screen shows a six-digit code. Type it into the **Devices** panel of the [dashboard](/reference/dashboard/) and press **Pair**. The brain sends back the address and token, and the eye lights up.
+
+<Fig shot img="gui-pairing" alt="The Devices panel with a mini marked wants to pair and the code typed in" caption="A mini waiting to be paired." />
 </Step>
 
 <Step title="Say hello">

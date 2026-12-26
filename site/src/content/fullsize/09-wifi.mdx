@@ -1,0 +1,50 @@
+---
+title: Connect HAL to a new Wi-Fi
+nav: Wi-Fi setup
+code: NET
+color: '#1f6f78'
+summary: He opens his own hotspot when he cannot find a network. You need a phone.
+---
+HAL joins the networks he knows by himself. Somewhere new, or after you change your Wi-Fi password, he asks for help.
+
+<Step title="Power him up and wait">
+After about a minute and a half without a network, the Pi opens a hotspot called **HAL 9000 Brain Setup** and the eye shows a QR code.
+</Step>
+
+<Step title="Scan the code">
+Point your phone's camera at the eye and accept the offer to join. There is no password. You can also pick **HAL 9000 Brain Setup** from your phone's Wi-Fi list.
+
+<Shots shots={[{ img: 'wifi-eye-screen', alt: 'Round screen with the words WiFi setup, a QR code, HAL 9000 Brain Setup and Scan this. The eye follows', caption: 'What the eye shows. Drawn from the firmware, not photographed.' }]} />
+</Step>
+
+<Step title="Choose your network">
+HAL's page opens by itself. If it does not, go to `http://10.42.0.1`. Pick the network, type its password and press **Connect HAL**.
+
+<Shots shots={[
+  { img: 'wifi-brain-form', alt: 'HAL setup page on a phone with a network list, a password box and a Connect HAL button', caption: 'Choose the network.' },
+  { img: 'wifi-brain-joining', alt: 'HAL page saying he is joining the network and the hotspot is about to vanish', caption: 'He tries it. The hotspot disappears.' },
+]} />
+
+The Pi passes the same details to the eye, so you only do this once.
+</Step>
+
+<Step title="Give him a minute">
+The red eye comes back when he is connected. If **HAL 9000 Brain Setup** reappears in your phone's Wi-Fi list, the password was wrong. Join it again and he will tell you so.
+
+<Shots shots={[{ img: 'wifi-brain-failed', alt: 'HAL setup page with a red notice: I could not join Discovery One. I am afraid the password you gave me was incorrect. Try again.', caption: 'A wrong password.' }]} />
+</Step>
+
+These are HAL's real pages with made-up network names.
+
+## If only the eye is lost
+
+When the Pi is online but the eye is not, the QR code leads to a second hotspot, **HAL 9000 Eye Setup**. Its page works the same way, at `http://192.168.4.1`. With a USB data cable between them, the eye keeps working without Wi-Fi.
+
+<Shots shots={[{ img: 'wifi-eye-form', alt: 'The eye setup page, marked Eye, Wi-Fi setup, with the same form', caption: 'The same form, marked EYE.' }]} />
+
+## Good to know
+
+- **The hotspots close after 15 minutes** if nobody uses them. To bring back the Pi's, say "Hello, HAL" or restart him.
+- **The hotspots are open.** The password you type crosses the air unencrypted. Use a guest network if that worries you.
+- **The eye needs 2.4 GHz.** The Pi can also use 5 GHz.
+- **Networks with a sign-in page do not work,** nor do those that ask for a user name, as in many hotels and offices. Use your phone's own hotspot there.

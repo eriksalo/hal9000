@@ -1,0 +1,9 @@
+---
+interface Props { shots: { img: string; alt: string; caption: string }[] }
+const { shots } = Astro.props;
+---
+<div class="shots">
+  {shots.map((s) => (
+    <figure><button class="zoom" type="button" aria-label={`Enlarge: ${s.alt}`}><img src={`/img/${s.img}.webp`} alt={s.alt} loading="lazy" class="shot" /></button><figcaption>{s.caption}</figcaption></figure>
+  ))}
+</div>

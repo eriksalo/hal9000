@@ -1,0 +1,60 @@
+---
+title: The dashboard
+nav: Dashboard
+code: GUI
+color: '#a34a00'
+summary: See what HAL sees, change his volume, and manage who he knows.
+---
+Open it in any browser on your home network. It works on a phone too.
+
+| HAL | Address |
+| --- | --- |
+| Full size | `http://hal9000.local:5000` |
+| Mini | `http://YOUR-SERVER:8080` |
+
+<Note kind="warn">The dashboard has no password. Anyone who can open it can watch the camera and delete people. Never make it reachable from the internet.</Note>
+
+<Fig shot img="gui-dashboard" alt="The whole dashboard: the eye and state at the top, then status, camera, controls, people and eye panels" caption="The full-size dashboard. The people, words and picture in these screenshots are samples." />
+
+The top shows what HAL is doing, in the same words as [the eye](/reference/using-hal/#what-the-eye-tells-you). On the full size, the three labels beside it should be green when he is waiting: **online**, **eye connected** and **wake armed**. During a conversation the last one reads **wake paused**, which is normal.
+
+## Status and transcript
+
+<Shots shots={[
+  { img: 'gui-status', alt: 'Status panel with who HAL is speaking with, people in view, known faces and the last thing each side said', caption: 'Who is there, and the last thing each of you said.' },
+  { img: 'gui-controls', alt: 'Camera picture above the controls for starting a conversation, making HAL speak, registering a face and setting the volume', caption: 'The live camera, with the controls below it.' },
+]} />
+
+If he answers the wrong question, read **YOU**: it is what he heard.
+
+## Controls
+
+| Control | What it does |
+| --- | --- |
+| **Start** | Starts a conversation without the wake phrase. Type a name first, or he assumes the default person. |
+| **End** | Ends the conversation. |
+| **Speak** | HAL says what you type. Works only during a conversation. |
+| **Register face** | Puts a name to the last face he did not know. |
+| **Volume** | Sets the speaker. You can also just ask him. |
+
+When there is no picture, the camera panel says why.
+
+## People
+
+<Fig shot img="gui-people" alt="List of three people with conversation counts, last seen times, face and memory labels, and Rename and Delete buttons" />
+
+- **face** means HAL can recognise them. **memory** means he has notes about them.
+- **Rename** fixes a name he misheard, and keeps the memories.
+- **Delete** erases the face, notes and conversations. It cannot be undone.
+
+## Devices (mini only)
+
+<Fig shot img="gui-devices" alt="Devices panel showing one mini online, with Restart and Forget buttons" />
+
+A new mini shows a six-digit code. Type it here and press **Pair**. **Restart** also installs new firmware if there is any. **Forget** removes the mini until you pair it again.
+
+## Eye
+
+<Fig shot img="gui-eye" alt="Eye panel with buttons for mode and look, and a line of statistics" />
+
+Use this to test the display. **Mode** holds the eye in one state. **Look** can stop the blinking, freeze it, or show colour bars. Choose **Auto** and **Normal** when you finish, or the eye stays that way.

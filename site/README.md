@@ -18,6 +18,7 @@ npm run preview    # serves dist/
 | Diagrams | `src/components/*.astro` |
 | Colours and type | `src/styles/site.css` |
 | Photos | `tools/prep_photos.py`, which crops and strips metadata |
+| Dashboard and Wi-Fi screenshots | `tools/capture_gui.py`, which fills the real pages with made-up data |
 | CAD pictures, 3D model, video | `tools/render_mini.py`, `tools/make_video.py` |
 
 Photos are tight crops on purpose: the originals show work screens. Check the
